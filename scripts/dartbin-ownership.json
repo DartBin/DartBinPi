@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "upstreamRepo": "abcwyc/pi-agent-desktop",
+  "upstreamRemote": "upstream",
+  "note": "Boundary between this fork and its upstream. Upstream here is abcwyc/pi-agent-desktop, which is itself a deep fork of agegr/pi-web and already carries the pi-web sync machinery (scripts/fork-ownership.json, scripts/upstream-css-baseline.*, components/fork-extractions.test.mjs, .github/workflows/component-updates.yml). That machinery describes abcwyc <-> pi-web and is NOT ours: editing any of it would conflict on every upstream merge, so we leave it byte-identical and keep our own boundary in this file. Our rule: the visual layer is a stylesheet we own, imported last; upstream files are touched only for the small declared hooks listed below (the theme import, the startup model refresh call). Do not run .github/workflows/component-updates.yml in this repository — it merges pi-web release tags, which would bypass our upstream; our sync path is merging upstream/main instead.",
+  "upstreamOwnedNeverEdit": [
+    "app/globals.css",
+    "app/settings.css",
+    "app/native-theme.css",
+    "docs/native-theme.md",
+    "docs/ownership-boundaries.md",
+    "scripts/fork-ownership.json",
+    "scripts/upstream-css-baseline.mjs",
+    "scripts/upstream-css-baseline.json",
+    "components/fork-extractions.test.mjs"
+  ],
+  "dartbinOwnedPaths": [
+    "app/dartbin-theme.css",
+    "app/api/versions/route.ts",
+    "app/api/versions/route.test.mjs",
+    "components/dartbin/MaterialIcon.tsx",
+    "public/fonts/material-symbols-rounded.woff2",
+    "lib/dartbin/startup-model-refresh.ts",
+    "scripts/dartbin-ownership.json",
+    "scripts/dartbin-theme.test.mjs"
+  ],
+  "upstreamFilesWeTouch": [
+    {
+      "path": "app/layout.tsx",
+      "change": "one import line: ./dartbin-theme.css, immediately after ./native-theme.css",
+      "why": "cascade order is the whole mechanism — the layer must load after both upstream stylesheets and after abcwyc's native theme",
+      "guard": "scripts/dartbin-theme.test.mjs"
+    },
+    {
+      "path": "components/ChatInput.tsx",
+      "change": "the attach button and the whole settings row moved inside the composer card; Send is a shared element rendered in the footer on wide screens and in the editor on narrow ones; Material Symbols replace the hand-drawn composer SVGs",
+      "why": "Antigravity-style input card: one pill surface holding the editor and its footer",
+      "guard": "scripts/dartbin-theme.test.mjs, components/ChatInput*.test.mjs"
+    },
+    {
+      "path": "components/ModelSelector.tsx",
+      "change": "toolbar variant uses a Material Symbols chevron and a four-point sparkle icon",
+      "why": "the model chip in the input footer should read like the reference's model selector",
+      "guard": "components/ChatInput*.test.mjs"
+    },
+    {
+      "path": "components/AppShell.tsx",
+      "change": "the Settings button left the sidebar header for the sidebar footer (onOpenSettings prop)",
+      "why": "Settings belongs at the bottom-left, where the dev indicator used to sit",
+      "guard": "scripts/dartbin-theme.test.mjs"
+    },
+    {
+      "path": "components/SessionSidebar.tsx",
+      "change": "new onOpenSettings prop and one footer row rendering the Settings entry",
+      "why": "the sidebar owns its own chrome; the footer row has to live in it",
+      "guard": "scripts/dartbin-theme.test.mjs"
+    },
+    {
+      "path": "components/AppUpdatesSection.tsx",
+      "change": "a Pi core version row with an on-demand npm check (English labels to avoid touching upstream i18n)",
+      "why": "the app and the pi SDK are versioned separately; the check only reports, it never replaces files under a running server",
+      "guard": "app/api/versions/route.test.mjs"
+    },
+    {
+      "path": "next.config.ts",
+      "change": "devIndicators: false",
+      "why": "the Next dev badge sat in the bottom-left corner where Settings now lives; errors still surface in the terminal",
+      "guard": "none — dev-only display"
+    },
+    {
+      "path": "AGENTS.md",
+      "change": "one section: \"DartBin layer (this fork on top of abcwyc/pi-agent-desktop)\"",
+      "why": "the rules above it describe the pi-web <-> abcwyc boundary; ours has to be visible to anyone reading the file",
+      "guard": "none — prose only, and next dev appends its own block to this file"
+    },
+    {
+      "path": "instrumentation-node.ts",
+      "change": "one import and one refreshModelsOnceAtStartup() call, after the proxy and dispatcher are configured",
+      "why": "the model list has to pick up new providers and models when the server starts, without anyone pressing \"Refresh catalog\"; the logic itself is lib/dartbin/startup-model-refresh.ts",
+      "guard": "scripts/dartbin-theme.test.mjs"
+    },
+    {
+      "path": "components/MessageView.tsx",
+      "change": "className=\"db-tool-call\" and data-status attribute replacing ToolCallBlock inline card border/background",
+      "why": "allows app/dartbin-theme.css to style tool call cards with theme surface and semantic accent tokens instead of hardcoded rgba greens",
+      "guard": "scripts/dartbin-theme.test.mjs"
+    },
+    {
+      "path": "src-tauri/src/native_prefs.rs",
+      "change": "LIGHT_WINDOW_BG (248, 249, 251) and DARK_WINDOW_BG (16, 16, 18)",
+      "why": "matches the DartBin --bg chrome palette so desktop cold starts do not flash an off-tone frame",
+      "guard": "scripts/dartbin-theme.test.mjs"
+    }
+  ],
+  "syncProcedure": [
+    "git fetch upstream && git merge upstream/main",
+    "npm ci (only when package-lock.json changed)",
+    "npm test  — includes abcwyc's upstream-css-baseline and fork-extractions sentinels plus scripts/dartbin-theme.test.mjs",
+    "npm run lint",
+    "visually re-check the surfaces listed in app/dartbin-theme.css section headers; a token rename upstream is the only change that can silently break the layer"
+  ],
+  "decisionLog": [
+    "2026-12-05 — Visual layer is app/dartbin-theme.css, imported after app/native-theme.css in app/layout.tsx. Overrides tokens first, selectors second, so an upstream restyle that keeps the token names needs no action from us.",
+    "2026-12-05 — abcwyc's sync machinery is left untouched and mirrored, not edited: our boundary lives in this file, guarded by scripts/dartbin-theme.test.mjs, which npm test already globs via scripts/**/*.test.mjs.",
+    "2026-12-06 — Startup model refresh: upstream refreshes provider catalogs only behind the Models panel button, which left newly imported providers and models invisible until someone pressed it. We run one bounded pass per server start from lib/dartbin/startup-model-refresh.ts, called from instrumentation-node.ts after the proxy is applied. This deliberately overrides the \"catalogs refresh only on request\" rule for this fork; the pass is the same shareModelCatalogRefresh() the button uses, so there is no second code path.",
+    "2026-12-06 — Expanded app/dartbin-theme.css across transcript (user bubbles, process/tool pills, code blocks, turn-files/artifact cards), topbar (seamless welcome aura), composer (circular send fix, steer/bash focus guard, pill controls), Settings, and Tasks/Scheduled/Artifacts surfaces without editing any upstream JSX or stylesheets.",
+    "2026-12-06 — Moved ToolCallBlock outer card styling to .db-tool-call + data-status; aligned Tauri splash LIGHT_WINDOW_BG/DARK_WINDOW_BG with DartBin --bg."
+  ]
+}

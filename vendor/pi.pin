@@ -1,0 +1,7 @@
+{
+  "package": "@earendil-works/pi-coding-agent",
+  "version": "1.9.0",
+  "packages": "every @earendil-works/pi-* in the tree, installed with --save-exact",
+  "source": "npm",
+  "role": "Agent runtime. Integrated as an npm dependency; never edited."
+}

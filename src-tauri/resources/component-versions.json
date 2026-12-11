@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "appVersion": "0.1.0",
+  "components": [
+    {
+      "id": "pi-agent-desktop",
+      "repository": "DartBin/DartBinPi",
+      "version": "0.1.0"
+    },
+    {
+      "id": "pi",
+      "repository": "earendil-works/pi",
+      "version": "1.9.0"
+    },
+    {
+      "id": "pi-web",
+      "repository": "agegr/pi-web",
+      "version": "0.22.0"
+    }
+  ]
+}

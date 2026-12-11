@@ -1,0 +1,78 @@
+[package]
+name = "pi-agent-desktop"
+version = "0.1.0"
+description = "Desktop shell for DartBin Pi"
+authors = ["DartBin contributors"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.85.0"
+
+[lib]
+name = "pi_agent_desktop_lib"
+crate-type = ["staticlib", "cdylib", "lib"]
+
+[build-dependencies]
+tauri-build = { version = "2.5.5", features = [] }
+
+[dependencies]
+base64 = "0.22"
+dunce = "1"
+ed25519-dalek = "2"
+flate2 = "1"
+getrandom = "0.3"
+libc = "0.2"
+minisign-verify = "0.2"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+semver = { version = "1", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.10"
+tar = "0.4"
+tauri = { version = "2.10.2", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-clipboard-manager = "^2"
+tauri-plugin-dialog = "^2"
+tauri-plugin-notification = "^2"
+tauri-plugin-process = "^2"
+tauri-plugin-updater = "^2"
+tauri-plugin-window-state = "^2"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "net", "io-util", "fs", "time", "macros"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+# Focus the running app even when the launcher opens a different bundle copy.
+tauri-plugin-single-instance = "2"
+
+[target.'cfg(windows)'.dependencies]
+# The main window's WebView2 `ProcessFailed` subscription (shell/webview_recovery.rs).
+# Same versions wry already pulls in.
+webview2-com = "0.39"
+windows-core = "0.62"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# NSVisualEffectView behind the (transparent) webview: the sidebar material.
+window-vibrancy = "0.8"
+# Re-applies the traffic-light inset after AppKit's own title-bar layout
+# (`refresh_traffic_lights` in src/lib.rs). Same versions window-vibrancy
+# already pulls in.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSString"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Avoid libappindicator's GTK menu bridge, which can render blank labels under GNOME.
+ksni = "0.2.2"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = "fat"
+opt-level = "s"
+strip = true
+debug = false
+rpath = false

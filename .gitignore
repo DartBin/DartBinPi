@@ -1,0 +1,106 @@
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+/test-results/
+
+# next.js
+/.next/
+/.next-desktop/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+/.agents/
+/skills-lock.json
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files (can opt-in for committing if needed)
+.env*
+!.env.example
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+.factory
+
+# local agent tooling state
+/.claude/
+/.spec-workflow/
+
+# generated macOS desktop bundle inputs and Rust build output
+/src-tauri/gen/
+/src-tauri/resources/Pi Web Server.app/
+/src-tauri/resources/Pi Agent Server.app/
+/src-tauri/resources/server/
+/src-tauri/resources/node/
+/src-tauri/target/
+
+
+# local tooling artifacts
+.playwright-mcp/
+pi-gui-session-preview.png
+
+# upstream e2e scratch files
+e2e_*.mjs
+
+# Built phone shell for the relay entry host (npm run relay:shell)
+/relay-shell/dist/
+
+# Vendor workspace: pinned upstream trees plus the applied overlay
+/.vendor/
+
+# Ignore scratch/archive files under .dartbin-local, while tracking the shared cross-machine release inputs in the private repo
+/.dartbin-local/*
+!/.dartbin-local/patches/
+!/.dartbin-local/update-signing.key.json
+!/.dartbin-local/WINDOWS-HANDOFF.md
+
+# Generated installers and machine-local API tokens (never commit even to private repo)
+/release/
+scripts/release.local.ps1
+scripts/update-signing.key.json
+*.key
+*.p12
+*.pfx
+*.mobileprovision
+
+# Raw demo responses, previous workspace captures, and user state
+/demo/mock/captured/
+/docs/screenshots/
+/docs/assets/linux/
+/docs/screenshot2.png
+.pi/
+.chatgpt/
+.codex/
+.mcp.json
+.npmrc
+.netrc
+.pypirc
+*.jsonl
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm

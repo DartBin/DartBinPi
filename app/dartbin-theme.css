@@ -1,0 +1,907 @@
+/* ==========================================================================
+   DartBin theme layer — Antigravity-inspired visual system.
+
+   Ownership: this file is ours (fork-of-fork). It is imported in
+   app/layout.tsx AFTER ./native-theme.css, so equal-specificity rules here
+   beat both upstream (globals.css / settings.css) and abcwyc's native theme.
+
+   Merge contract with `upstream` (abcwyc/pi-agent-desktop):
+   - app/globals.css and app/settings.css stay byte-identical to pi-web.
+   - app/native-theme.css stays abcwyc's; we override it from here.
+   - Prefer overriding TOKENS (the names below) over overriding selectors:
+     a token rename is the only upstream change that can break this file.
+   - Anything that must change JSX is limited to adding a className and
+     deleting the inline style it replaces; see scripts/dartbin-ownership.json.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. Tokens — light
+   Palette follows the Antigravity App: white reading surface, cool-grey
+   chrome, Google blue as the single accent, generous radii, soft elevation.
+   -------------------------------------------------------------------------- */
+:root {
+  /* Surfaces: chrome is grey, reading surfaces stay white. */
+  --bg: #f8f9fb;
+  --bg-panel: #f8f9fb;
+  --surface: #ffffff;
+  --workbench-bg: #ffffff;
+  --surface-elevated: #ffffff;
+  --surface-muted: rgba(255, 255, 255, 0.72);
+
+  /* Interaction fills. */
+  --bg-hover: rgba(32, 33, 36, 0.045);
+  --bg-selected: rgba(32, 33, 36, 0.08);
+  /* A selected sidebar row is a raised white pill on the grey chrome. */
+  --sidebar-selected: #ffffff;
+
+  /* Two edge tiers, same roles as the native theme. */
+  --border: rgba(32, 33, 36, 0.12);
+  --separator: rgba(32, 33, 36, 0.08);
+
+  /* Text. */
+  --text: #1f1f1f;
+  --text-muted: #5f6368;
+  --text-dim: #80868b;
+  --text-meta: #5f6368;
+
+  /* One accent: Google blue. Primary fills, selection, focus and switches
+     all read from it, so the app has a single "on" colour. */
+  --accent: #1a73e8;
+  --accent-hover: #1557b0;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(26, 115, 232, 0.1);
+  --accent-border: rgba(26, 115, 232, 0.28);
+  --menu-selection-color: #1a73e8;
+  --focus-ring: rgba(26, 115, 232, 0.45);
+  --selection: rgba(26, 115, 232, 0.18);
+
+  /* Semantic states. */
+  --danger: #d93025;
+  --success: #1e8e3e;
+  --warning: #b06000;
+  --info: #1a73e8;
+
+  /* Message surfaces. */
+  --user-bg: #f1f3f4;
+  --assistant-bg: transparent;
+  --tool-bg: #f8f9fb;
+  --bg-subtle: #f1f3f4;
+
+  /* Syntax (lib/code-theme.ts reads these three). */
+  --code-accent: #1a73e8;
+  --code-warm: #b06000;
+  --code-comment: #80868b;
+
+  /* Type. Google Sans is not bundled (proprietary); the stack degrades to
+     the platform UI face, which keeps Latin and CJK metrics consistent. */
+  --font-ui-default: "Google Sans Text", "Google Sans", -apple-system,
+    BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", system-ui, "Noto Sans SC", sans-serif;
+  --font-display-default: "Google Sans Display", "Google Sans", -apple-system,
+    BlinkMacSystemFont, "SF Pro Display", "PingFang SC",
+    "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei", "Noto Sans SC",
+    sans-serif;
+
+  /* Shape: airier than the native theme. xs = chips, sm = rows and inputs,
+     md = buttons and cards, lg = panels, xl = sheets and the composer. */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --choice-row-radius: 10px;
+  --menu-row-radius: 10px;
+  --menu-radius: 18px;
+  --segment-radius: 999px;
+  --menu-focus-ring: var(--accent);
+
+  /* Control heights: sm = dense inline, md = toolbar chips, lg = inputs and
+     primary actions. */
+  --control-h-sm: 28px;
+  --control-h-md: 32px;
+  --control-h-lg: 36px;
+
+  /* Elevation: wide and soft, never a hard edge. */
+  --shadow-control: 0 1px 2px rgba(32, 33, 36, 0.06);
+  --shadow-composer: 0 1px 3px rgba(32, 33, 36, 0.06),
+    0 10px 30px rgba(32, 33, 36, 0.08);
+  --shadow-popover: 0 10px 34px rgba(32, 33, 36, 0.14),
+    0 2px 8px rgba(32, 33, 36, 0.06);
+  --shadow-dialog: 0 24px 70px rgba(32, 33, 36, 0.2),
+    0 4px 16px rgba(32, 33, 36, 0.08);
+
+  /* DartBin-only tokens. */
+  --db-pill-radius: 999px;
+  --db-nav-pill-height: 36px;
+  --db-row-height: 36px;
+  --db-card-surface: #ffffff;
+  --db-card-border: rgba(32, 33, 36, 0.09);
+  --db-code-bg: #f8f9fb;
+  --db-aura: radial-gradient(110% 85% at 0% 0%, rgba(174, 203, 250, 0.42) 0%, transparent 58%),
+    radial-gradient(85% 75% at 100% 8%, rgba(255, 214, 186, 0.38) 0%, transparent 58%),
+    radial-gradient(75% 65% at 100% 100%, rgba(187, 247, 208, 0.34) 0%, transparent 58%),
+    radial-gradient(85% 75% at 0% 100%, rgba(233, 213, 255, 0.34) 0%, transparent 58%);
+
+}
+
+/* --------------------------------------------------------------------------
+   2. Tokens — dark
+   Near-black chrome, one step up for surfaces, blue-tinted accent.
+   -------------------------------------------------------------------------- */
+html.dark {
+  --bg: #101012;
+  --bg-panel: #101012;
+  --surface: #17171a;
+  --workbench-bg: #17171a;
+  --surface-elevated: #1e1e22;
+  --surface-muted: rgba(23, 23, 26, 0.72);
+
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-selected: rgba(255, 255, 255, 0.1);
+  --sidebar-selected: #1e1e22;
+
+  --border: rgba(255, 255, 255, 0.12);
+  --separator: rgba(255, 255, 255, 0.08);
+
+  --text: #e8eaed;
+  --text-muted: #9aa0a6;
+  --text-dim: #80868b;
+  --text-meta: #9aa0a6;
+
+  --accent: #8ab4f8;
+  --accent-hover: #aecbfa;
+  --accent-contrast: #0b0b0d;
+  --accent-soft: rgba(138, 180, 248, 0.14);
+  --accent-border: rgba(138, 180, 248, 0.32);
+  --menu-selection-color: #8ab4f8;
+  --focus-ring: rgba(138, 180, 248, 0.55);
+  --selection: rgba(138, 180, 248, 0.28);
+
+  --danger: #f28b82;
+  --success: #81c995;
+  --warning: #fdd663;
+  --info: #8ab4f8;
+
+  --user-bg: #1e1e22;
+  --assistant-bg: transparent;
+  --tool-bg: #17171a;
+  --bg-subtle: #1e1e22;
+
+  --code-accent: #8ab4f8;
+  --code-warm: #fdd663;
+  --code-comment: #80868b;
+
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-composer: 0 1px 3px rgba(0, 0, 0, 0.4),
+    0 12px 34px rgba(0, 0, 0, 0.45);
+  --shadow-popover: 0 12px 40px rgba(0, 0, 0, 0.55),
+    0 2px 8px rgba(0, 0, 0, 0.4);
+  --shadow-dialog: 0 28px 90px rgba(0, 0, 0, 0.7),
+    0 4px 18px rgba(0, 0, 0, 0.5);
+
+  --db-card-surface: #1b1b1f;
+  --db-card-border: rgba(255, 255, 255, 0.09);
+  --db-code-bg: #131316;
+
+  --db-aura: radial-gradient(110% 85% at 0% 0%, rgba(66, 133, 244, 0.12) 0%, transparent 58%),
+    radial-gradient(85% 75% at 100% 8%, rgba(255, 138, 76, 0.08) 0%, transparent 58%),
+    radial-gradient(75% 65% at 100% 100%, rgba(52, 168, 83, 0.08) 0%, transparent 58%),
+    radial-gradient(85% 75% at 0% 100%, rgba(171, 71, 188, 0.1) 0%, transparent 58%);
+
+}
+
+/* --------------------------------------------------------------------------
+   3. Components
+   Selector-level overrides come second on purpose: tokens above survive an
+   upstream restyle, these do not. Keep each block narrow and prefer a token
+   change when the same result can be had from the palette.
+   -------------------------------------------------------------------------- */
+
+/* 3.1 Sidebar — grey chrome, pill navigation, raised white pill for active view. */
+.app-sidebar {
+  background: var(--bg-panel);
+  border-right: 1px solid var(--separator);
+}
+
+.sidebar-chrome-button {
+  width: var(--control-h-md);
+  height: var(--control-h-md);
+  border-radius: var(--db-pill-radius);
+}
+
+.sidebar-header-row {
+  height: var(--db-nav-pill-height);
+  padding: 0 12px;
+  border-radius: var(--db-pill-radius);
+}
+
+/* "New chat" is a soft Google-Blue action pill so it stays distinct from the
+   active view/session (which owns the raised --sidebar-selected card). */
+.sidebar-new-row {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: var(--fw-medium);
+}
+
+.sidebar-new-row:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.sidebar-new-row:disabled {
+  background: var(--bg-hover);
+  color: var(--text-dim);
+}
+
+.sidebar-new-plus {
+  border-radius: var(--db-pill-radius);
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.sidebar-scheduled-row.is-active {
+  background: var(--sidebar-selected);
+  box-shadow: var(--shadow-control), inset 0 0 0 1px var(--separator);
+  color: var(--text);
+  font-weight: var(--fw-medium);
+}
+
+.sidebar-view-switcher-track {
+  border: 1px solid var(--separator);
+  background: var(--bg-hover);
+}
+
+.sidebar-search-wrap {
+  margin: 0 10px 8px;
+}
+
+.sidebar-search-input {
+  height: var(--control-h-lg);
+  padding-left: 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--db-pill-radius);
+  background: var(--surface);
+}
+
+.sidebar-search-input:focus {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  outline: none;
+}
+
+/* 3.2 Project and session rows — inset pills; selected session is raised. */
+.sidebar-project-tree-row {
+  min-height: var(--db-row-height);
+  padding: 2px 10px 2px 12px;
+  border-radius: var(--radius-md);
+}
+
+.sidebar-project-tree-group.is-active > .sidebar-project-tree-row {
+  background: var(--bg-hover);
+}
+
+.sidebar-project-tree-menu,
+.sidebar-project-tree-add,
+.sidebar-project-tree-action {
+  border-radius: var(--db-pill-radius);
+}
+
+.session-item {
+  --session-row-height: 32px;
+  --session-row-radius: var(--radius-md);
+}
+
+.app-sidebar .session-item.is-selected {
+  background: var(--sidebar-selected) !important;
+  box-shadow: var(--shadow-control), inset 0 0 0 1px var(--separator);
+  color: var(--text);
+  font-weight: var(--fw-medium);
+}
+
+.sidebar-project-tree-title,
+.sidebar-chats-title {
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  color: var(--text-muted);
+  letter-spacing: 0;
+}
+
+.sidebar-project-tree-chip {
+  border-radius: var(--db-pill-radius);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: var(--fw-medium);
+}
+
+.sidebar-project-tree-chip.is-unread {
+  background: var(--bg-selected);
+  color: var(--text-muted);
+}
+
+/* 3.3 Topbar & Right panel — clean chrome, seamless welcome aura, pill tabs. */
+.app-topbar {
+  background: color-mix(in srgb, var(--surface) 92%, transparent) !important;
+  border-bottom: 1px solid var(--separator);
+}
+
+.app-main-column:has(.new-session-welcome) .app-topbar {
+  background: transparent !important;
+  border-bottom-color: transparent !important;
+}
+
+.app-topbar-title > span {
+  font-family: var(--font-display);
+  font-weight: var(--fw-medium);
+}
+
+.app-topbar-actions .native-toolbar-button,
+.main-file-toggle,
+.native-icon-button {
+  border-radius: var(--db-pill-radius) !important;
+}
+
+.file-tab-bar {
+  gap: 4px;
+  padding: 6px 8px;
+  background: var(--bg-panel);
+}
+
+.file-tab {
+  height: var(--control-h-md);
+  padding: 0 12px;
+  border-radius: var(--db-pill-radius);
+  color: var(--text-muted);
+}
+
+.file-tab.is-active {
+  background: var(--surface);
+  box-shadow: var(--shadow-control);
+  color: var(--text);
+}
+
+/* 3.4 Composer — raised pill card; circular send stays concentric with the arc. */
+html.dark .chat-composer {
+  background: var(--surface-elevated) !important;
+}
+
+.chat-composer:not([data-state="steer"]):not([data-state="bash"]):focus-within {
+  border-color: var(--accent-border) !important;
+  box-shadow: var(--shadow-composer), 0 0 0 4px var(--accent-soft) !important;
+}
+
+.composer-trigger-hint {
+  padding-right: 6px;
+}
+
+/* native-theme sets width: 32px; height: var(--control-h-lg). Keeping both
+   axes pinned to --composer-send-size keeps Send circular after bumping --control-h-lg. */
+.composer-send-button {
+  width: var(--composer-send-size);
+  height: var(--composer-send-size);
+}
+
+.chat-composer-controls {
+  background: transparent;
+  border-top: 0;
+}
+
+.chat-composer-controls button,
+.chat-project-context,
+.model-selector.is-toolbar > button {
+  border-radius: var(--db-pill-radius) !important;
+}
+
+.composer-outbox {
+  border-radius: var(--radius-lg);
+  border-color: var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-control);
+}
+
+/* ---- Antigravity input card -------------------------------------------
+   21px frame around a 20px card, 4px inset. The editor sits on top and the
+   whole settings row lives inside the card as one footer line:
+   [+] [model] ························· [run controls] [send]. */
+.chat-composer:has(> .chat-composer-controls) {
+  --composer-send-size: 28px;
+  padding: 4px !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 21px !important;
+  background: var(--surface) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    0 1px 2px rgba(32, 33, 36, 0.05),
+    0 18px 44px -24px rgba(32, 33, 36, 0.25) !important;
+}
+
+/* AGY's editor runs at text-base and its footer at text-sm; the project's
+   caption scale is a step smaller, which is most of the "less premium" feel. */
+@media (min-width: 641px) {
+  .chat-composer:has(> .chat-composer-controls) {
+    --composer-font-size: 15px;
+  }
+  .chat-composer-controls button,
+  .chat-composer-controls .model-selector.is-toolbar > button {
+    font-size: 13px !important;
+  }
+}
+
+html.dark .chat-composer:has(> .chat-composer-controls) {
+  background: var(--surface-elevated) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.2),
+    0 18px 44px -24px rgba(0, 0, 0, 0.6) !important;
+}
+
+/* The reference card keeps a neutral hairline while typing; the caret
+   already says where the text goes. */
+.chat-composer:has(> .chat-composer-controls):not([data-state="steer"]):not([data-state="bash"]):focus-within {
+  border-color: var(--border) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    0 1px 2px rgba(32, 33, 36, 0.05),
+    0 18px 44px -24px rgba(32, 33, 36, 0.25) !important;
+}
+
+.chat-composer:has(> .chat-composer-controls) .chat-composer-editor {
+  padding: 8px 8px 0 !important;
+  align-items: flex-end !important;
+}
+
+.chat-composer:has(> .chat-composer-controls) .chat-input-textarea {
+  min-height: 32px !important;
+  padding: 5px 2px 8px !important;
+}
+
+.chat-composer > .chat-composer-controls {
+  position: relative;
+  z-index: 1;
+  margin-top: 0 !important;
+  padding: 0 2px !important;
+  min-height: 30px;
+  gap: 2px !important;
+}
+
+/* Footer controls are pills, like the model chip and the send circle. */
+.chat-composer-controls .native-toolbar-button,
+.chat-composer-controls .model-selector.is-toolbar > button {
+  height: 28px !important;
+  padding: 0 8px !important;
+  border-radius: var(--db-pill-radius) !important;
+  color: var(--text-muted);
+}
+
+.chat-composer-controls .native-toolbar-button:hover:not(:disabled) {
+  background: var(--bg-hover) !important;
+  color: var(--text);
+}
+
+.chat-composer-controls .composer-attach-button {
+  width: 28px !important;
+  padding: 0 !important;
+  justify-content: center;
+}
+
+/* AGY draws footer glyphs at one optical size; the inline SVGs here carry
+   mixed 12/14px attributes, so normalize them from the outside. */
+.chat-composer-controls .native-toolbar-button > svg {
+  width: 16px;
+  height: 16px;
+}
+
+.chat-composer-controls .model-selector.is-toolbar > button {
+  gap: 5px !important;
+  padding: 0 4px 0 6px !important;
+  max-width: min(46vw, 260px);
+  color: var(--text) !important;
+}
+
+.chat-composer-controls .model-selector.is-toolbar > button:hover {
+  background: var(--bg-hover) !important;
+  color: var(--text) !important;
+}
+
+/* Send: solid circle from the reference, inverted against the card. */
+.chat-composer-controls .native-primary-button.composer-send-button {
+  align-self: center !important;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  margin-left: 2px;
+  background: var(--text) !important;
+  color: var(--surface) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -1.5px 0 rgba(0, 0, 0, 0.125),
+    0 1px 2px rgba(10, 10, 12, 0.12),
+    0 4px 10px -2px rgba(10, 10, 12, 0.11) !important;
+}
+
+.chat-composer-controls .native-primary-button.composer-send-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 88%, var(--accent)) !important;
+  color: var(--surface) !important;
+}
+
+.chat-composer-controls .native-primary-button.composer-send-button:disabled {
+  background: var(--bg-subtle) !important;
+  color: var(--text-dim) !important;
+  box-shadow: none !important;
+}
+
+@media (pointer: coarse) {
+  .chat-composer:has(> .chat-composer-controls) {
+    --composer-send-size: 36px;
+  }
+  .chat-composer-controls .native-toolbar-button,
+  .chat-composer-controls .model-selector.is-toolbar > button {
+    height: 36px !important;
+  }
+  .chat-composer-controls .composer-attach-button,
+  .chat-composer-controls .native-primary-button.composer-send-button {
+    width: 36px !important;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
+
+.chat-scroll-to-bottom.is-visible {
+  background: color-mix(in srgb, var(--surface-elevated) 90%, transparent);
+  backdrop-filter: blur(10px);
+  border-color: var(--border);
+  color: var(--text);
+  box-shadow: var(--shadow-popover);
+}
+
+/* 3.5 Empty state — the pastel aura sits behind the centred composer.
+   The chat column paints an opaque surface, so it has to go transparent for
+   the aura to show; nothing scrolls under the composer in this state, so the
+   shell's fade band can go too. */
+.app-main-column:has(.new-session-welcome) {
+  background-color: var(--surface);
+  background-image: var(--db-aura);
+}
+
+.app-main-column:has(.new-session-welcome) .chat-window,
+.app-main-column:has(.new-session-welcome) .chat-input-shell {
+  background: transparent !important;
+}
+
+.new-session-welcome-title {
+  font-family: var(--font-display);
+  font-size: 32px;
+  font-weight: var(--fw-regular);
+  letter-spacing: -0.015em;
+}
+
+.new-session-welcome-subtitle {
+  color: var(--text-muted);
+}
+
+/* 3.6 Transcript — user bubbles, process/thinking pills, code blocks, cards. */
+.message-user-bubble {
+  padding: 10px 16px;
+  border: 1px solid var(--separator);
+  border-radius: 20px 20px 6px 20px;
+  background: var(--user-bg);
+  font-size: var(--chat-content-font-size, 14px);
+  line-height: 1.6;
+}
+
+.message-user-bubble.is-editing {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.process-details-trigger {
+  min-height: 30px !important;
+  padding: 5px 12px !important;
+  border: 1px solid var(--separator) !important;
+  border-radius: var(--db-pill-radius) !important;
+  background: var(--bg-subtle) !important;
+}
+
+.process-details-trigger[aria-expanded="true"] {
+  border-color: var(--accent-border) !important;
+  background: var(--accent-soft) !important;
+  color: var(--accent) !important;
+}
+
+.process-thinking-toggle {
+  border-radius: var(--db-pill-radius);
+  padding: 3px 10px;
+}
+
+.process-details-content {
+  padding: 12px 14px 4px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+}
+
+.tool-step-group-trigger {
+  padding: 7px 12px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.tool-step-group-content {
+  border-left: 2px solid var(--accent-border);
+}
+
+.turn-files-card {
+  border: 1px solid var(--db-card-border);
+  border-radius: var(--radius-lg);
+  background: var(--db-card-surface);
+  box-shadow: var(--shadow-control);
+}
+
+.markdown-code-block {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--db-code-bg);
+  box-shadow: none;
+}
+
+.markdown-code-header {
+  padding: 7px 12px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--separator);
+}
+
+.markdown-code-action {
+  border-radius: var(--db-pill-radius);
+  padding: 2px 10px;
+}
+
+.markdown-table-frame {
+  border-radius: var(--radius-md);
+}
+
+.markdown-body blockquote {
+  border-left: 3px solid var(--accent-border);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  padding: 6px 14px;
+}
+
+.artifact-card {
+  border-color: var(--db-card-border);
+  border-radius: var(--radius-lg);
+  background: var(--db-card-surface);
+}
+
+.artifact-card:hover {
+  border-color: var(--accent-border);
+  background: var(--db-card-surface);
+  box-shadow: var(--shadow-popover);
+}
+
+.artifact-card-icon {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.db-tool-call {
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  font-size: var(--fs-caption);
+  border: 1px solid var(--db-card-border);
+  background: var(--db-card-surface);
+  box-shadow: var(--shadow-control);
+}
+
+.db-tool-call[data-status="ok"] {
+  border-left: 3px solid color-mix(in srgb, var(--success) 68%, transparent);
+}
+
+.db-tool-call[data-status="error"] {
+  border-color: color-mix(in srgb, var(--danger) 42%, transparent);
+  border-left: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 5%, var(--db-card-surface));
+}
+
+.db-tool-call[data-status="aborted"] {
+  border-left: 3px solid var(--border);
+  background: var(--bg-panel);
+}
+
+/* 3.7 Buttons, Settings, Modals & Secondary Pages — Google Blue pills + 24px sheets. */
+.native-primary-button:not(.composer-send-button),
+.scheduled-button--primary,
+.task-cal-btn.is-primary,
+.chat-shell-prompt-button {
+  border-radius: var(--db-pill-radius);
+  font-weight: var(--fw-medium);
+}
+
+.scheduled-button,
+.task-cal-btn {
+  border-radius: var(--db-pill-radius);
+}
+
+.settings-dialog-surface,
+.native-modal,
+.chat-confirm-dialog {
+  border-radius: var(--radius-xl) !important;
+}
+
+/* Keep the dim scrim without re-rasterising the page behind it. */
+.settings-dialog-backdrop {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.settings-dialog-surface .settings-section-tab {
+  border-radius: var(--db-pill-radius);
+}
+
+.settings-dialog-surface .settings-section-tab[aria-current="page"],
+.config-sidebar-item[aria-current="page"],
+.config-list-action-button[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: var(--fw-medium);
+}
+
+.config-sidebar-item,
+.config-list-action-button {
+  border-radius: var(--db-pill-radius);
+}
+
+.config-button,
+.app-select-trigger {
+  border-radius: var(--db-pill-radius);
+}
+
+.config-input,
+.config-textarea {
+  border-radius: var(--radius-md);
+}
+
+:is(.settings-theme-options, .settings-language-options, .settings-send-mode-options,
+    .settings-choice-group, .config-scope-switch, .file-viewer-mode-switch) > :is(label, button) {
+  border-radius: var(--db-pill-radius);
+}
+
+.app-menu {
+  border-radius: var(--menu-radius);
+  box-shadow: var(--shadow-popover);
+}
+
+.file-tree-row {
+  border-radius: var(--radius-sm);
+}
+
+.settings-option-list,
+.settings-chat-options,
+.settings-appearance-controls,
+.settings-update-card {
+  border-radius: var(--radius-lg);
+}
+
+.scheduled-card,
+.scheduled-facts,
+.scheduled-runs,
+.artifacts-card {
+  border-color: var(--db-card-border);
+  border-radius: var(--radius-lg);
+  background: var(--db-card-surface);
+  box-shadow: var(--shadow-control);
+}
+
+.task-seg {
+  border-radius: var(--db-pill-radius);
+}
+
+.task-seg > button {
+  border-radius: var(--db-pill-radius);
+}
+
+/* Empty states — a quiet filled card rather than a dashed outline.
+   Artifacts reuses .scheduled-empty, so both pages change together. */
+.scheduled-empty {
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+}
+
+/* --------------------------------------------------------------------------
+   Material Symbols Rounded (Apache-2.0) - the icon language Antigravity uses.
+   The variable font is served from public/fonts; its license sits beside it.
+   -------------------------------------------------------------------------- */
+@font-face {
+  font-family: "Material Symbols Rounded";
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: block;
+  src: url("/fonts/material-symbols-rounded.woff2") format("woff2");
+}
+
+.db-symbol {
+  display: inline-block;
+  direction: ltr;
+  flex-shrink: 0;
+  overflow: hidden;
+  font-family: "Material Symbols Rounded";
+  font-size: 20px;
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+  word-wrap: normal;
+  font-variation-settings: "opsz" 20, "wght" 400, "FILL" 0, "GRAD" 0;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.db-symbol[data-fill="1"] {
+  font-variation-settings: "opsz" 20, "wght" 400, "FILL" 1, "GRAD" 0;
+}
+
+/* Sidebar footer: Settings sits at the bottom-left, where the dev indicator
+   used to be, instead of in the header row. */
+.sidebar-footer-row {
+  flex-shrink: 0;
+  padding: 6px;
+  border-top: var(--hairline) solid var(--border);
+}
+
+.sidebar-footer-button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: var(--db-nav-pill-height);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--db-pill-radius);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-small);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-native),
+    color var(--dur-fast) var(--ease-native);
+}
+
+.sidebar-footer-button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* Version rows: the pi core check is a quiet inline pill, not a primary action. */
+.settings-update-check {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--db-pill-radius);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-caption);
+  cursor: pointer;
+}
+
+.settings-update-check:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.settings-update-check:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.settings-update-error {
+  margin-left: 8px;
+  color: var(--danger);
+  font-size: var(--fs-caption);
+}

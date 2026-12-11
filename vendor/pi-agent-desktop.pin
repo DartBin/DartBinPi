@@ -1,0 +1,6 @@
+{
+  "repository": "abcwyc/pi-agent-desktop",
+  "commit": "2d42255aed3db8280f9d7352f7217b6967b52805",
+  "role": "Borrowed desktop layer, not a patch base. Its Tauri shell and native theme are taken as our own assets; its modifications to pi-web files are a reference only and are never merged into the overlay.",
+  "note": "The overlay's base is the pi-web release tag in pi-web.pin. This pin records which desktop fork we borrowed the shell from."
+}

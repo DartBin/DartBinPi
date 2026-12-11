@@ -1,0 +1,9 @@
+{
+  "identifier": "com.dartbin.pi.dev",
+  "build": {
+    "beforeDevCommand": "node scripts/dartbin-dev.mjs"
+  },
+  "bundle": {
+    "resources": []
+  }
+}
