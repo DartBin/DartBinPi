@@ -9,8 +9,8 @@ export const PRODUCT_NAME = "Pi Agent" as const;
 import desktopPackage from "../src-tauri/pi-agent-desktop-package.json";
 
 /** Name and version of this packaged desktop distribution. */
-export const APP_DISTRIBUTION_NAME = "pi-agent-desktop" as const;
-export const APP_REPOSITORY = "abcwyc/pi-agent-desktop" as const;
+export const APP_DISTRIBUTION_NAME = "dartbin-pi" as const;
+export const APP_REPOSITORY = "DartBin/DartBinPi" as const;
 export const APP_REPOSITORY_URL = `https://github.com/${APP_REPOSITORY}` as const;
 export const APP_RELEASES_URL = `${APP_REPOSITORY_URL}/releases` as const;
 export const APP_VERSION = desktopPackage.version;

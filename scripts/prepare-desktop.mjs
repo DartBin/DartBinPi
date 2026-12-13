@@ -92,11 +92,20 @@ async function runNextBuild() {
   delete buildEnv.__NEXT_PRIVATE_STANDALONE_CONFIG;
   delete buildEnv.__NEXT_PRIVATE_ORIGIN;
 
+  // A production build of the whole tree exceeds Node's default old-space
+  // limit and dies with "JavaScript heap out of memory" after several minutes
+  // of work. Only this build needs the bigger heap, and an explicit
+  // --max-old-space-size in NODE_OPTIONS still wins.
+  const nextNodeOptions = /--max-old-space-size[= ]/.test(buildEnv.NODE_OPTIONS ?? "")
+    ? buildEnv.NODE_OPTIONS
+    : [buildEnv.NODE_OPTIONS, "--max-old-space-size=8192"].filter(Boolean).join(" ");
+
   await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [nextBin, "build", "--webpack"], {
       cwd: appDir,
       env: {
         ...buildEnv,
+        NODE_OPTIONS: nextNodeOptions,
         NEXT_TELEMETRY_DISABLED: "1",
         PI_WEB_DESKTOP_BUILD: "1",
       },

@@ -33,20 +33,22 @@ test("unsupported desktop platforms fail before packaging", () => {
   );
 });
 
-test("Linux and Windows packaging include the bundled Node runtime", async () => {
-  const [prepareSource, linuxConfigSource, windowsConfigSource] = await Promise.all([
-    readFile(join(root, "scripts", "prepare-desktop.mjs"), "utf8"),
+test("Linux and Windows bundles ship the staged server", async () => {
+  const [linuxConfigSource, windowsConfigSource] = await Promise.all([
     readFile(join(root, "src-tauri", "tauri.linux.conf.json"), "utf8"),
     readFile(join(root, "src-tauri", "tauri.windows.conf.json"), "utf8"),
   ]);
   const linuxConfig = JSON.parse(linuxConfigSource);
   const windowsConfig = JSON.parse(windowsConfigSource);
 
-  assert.match(prepareSource, /process\.platform === "win32" \? "node\.exe" : "node"/);
-  assert.match(prepareSource, /node_modules", "npm"/);
+  // The Node runtime is no longer bundled (builds are local and the app ships
+  // its own staged server); what both bundles must carry is that server and the
+  // component manifest.
   assert.deepEqual(linuxConfig.bundle.targets, ["deb"]);
-  assert.ok(linuxConfig.bundle.resources.includes("resources/node"));
-  assert.deepEqual(windowsConfig.bundle.targets, ["nsis"]);
+  assert.ok(linuxConfig.bundle.resources.includes("resources/server"));
+  assert.ok(linuxConfig.bundle.resources.includes("resources/component-versions.json"));
+  assert.deepEqual(windowsConfig.bundle.targets, ["nsis", "msi"]);
   assert.ok(windowsConfig.bundle.icon.includes("icons/icon.ico"));
-  assert.ok(windowsConfig.bundle.resources.includes("resources/node"));
+  assert.ok(windowsConfig.bundle.resources.includes("resources/server"));
+  assert.ok(windowsConfig.bundle.resources.includes("resources/component-versions.json"));
 });

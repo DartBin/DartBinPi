@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Build the DartBin Pi release from a fresh workspace with the local layer.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,6 +61,16 @@ try {
   }
   workspace = mkdtempSync(join(buildParent, "dartbin-build-"));
   run(process.execPath, [join(scripts, "dartbin-layer.mjs"), "apply", workspace, "--local"]);
+  // The public overlay ships its own src-tauri/pi-agent-desktop-package.json for
+  // the in-app version badge, and it hard-codes the version at export time.
+  // Copy this repository's manifest over it so `bump-pi-agent-desktop-version`
+  // stays the single source of truth (v0.1.1 first shipped a UI that still said
+  // 0.1.0 for exactly this reason).
+  mkdirSync(join(workspace, "src-tauri"), { recursive: true });
+  cpSync(
+    join(root, "src-tauri", "pi-agent-desktop-package.json"),
+    join(workspace, "src-tauri", "pi-agent-desktop-package.json"),
+  );
   const targetArch = resolveTargetArch(tauriArgs);
   const buildEnv = {
     ...process.env,

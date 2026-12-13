@@ -16,7 +16,12 @@ const dependencyDir = join(root, "layer", "npm");
 const dependencyLock = join(dependencyDir, "package-lock.json");
 const privateDir = join(root, ".dartbin-local", "patches");
 const maxBuffer = 512 * 1024 * 1024;
-const git = (args, cwd = root, input) => execFileSync("git", args, { cwd, input, maxBuffer });
+// Windows checkouts normally run with core.autocrlf=true, and `git apply` then
+// rewrites every added line to CRLF. That makes the assembled tree differ from
+// the macOS one (and from the patches themselves), so pin the setting for every
+// git call this script makes.
+const git = (args, cwd = root, input) =>
+  execFileSync("git", ["-c", "core.autocrlf=false", ...args], { cwd, input, maxBuffer });
 
 function resolveBase() {
   try {

@@ -3,13 +3,16 @@
 
    Ownership: this file is ours (fork-of-fork). It is imported in
    app/layout.tsx AFTER ./native-theme.css, so equal-specificity rules here
-   beat both upstream (globals.css / settings.css) and abcwyc's native theme.
+   beat both upstream pi-web (globals.css / settings.css) and the borrowed
+   desktop theme (native-theme.css).
 
-   Merge contract with `upstream` (abcwyc/pi-agent-desktop):
+   Lineage: the desktop shell and app/native-theme.css were borrowed from
+   abcwyc/pi-agent-desktop. That upstream is retired — this repository no
+   longer merges it, and nothing here is synced from it.
    - app/globals.css and app/settings.css stay byte-identical to pi-web.
-   - app/native-theme.css stays abcwyc's; we override it from here.
+   - app/native-theme.css stays as borrowed; we override it from here.
    - Prefer overriding TOKENS (the names below) over overriding selectors:
-     a token rename is the only upstream change that can break this file.
+     a token rename is the only change that can break this file.
    - Anything that must change JSX is limited to adding a className and
      deleting the inline style it replaces; see scripts/dartbin-ownership.json.
    ========================================================================== */

@@ -4,8 +4,10 @@ import { fileURLToPath } from "node:url";
 
 export const rootDir = dirname(dirname(fileURLToPath(import.meta.url)));
 
+// The desktop app id is our own release line. Its releases live on Gitee plus
+// the signed manifest on dartbin.online, so nothing here looks it up on GitHub.
 export const componentRepositories = {
-  "pi-agent-desktop": "abcwyc/pi-agent-desktop",
+  "pi-agent-desktop": "DartBin/DartBinPi",
   pi: "earendil-works/pi",
   "pi-web": "agegr/pi-web",
 };
@@ -168,13 +170,19 @@ export async function fetchRecentReleases(repository, options = {}) {
   });
 }
 
+/**
+ * Latest published releases of the two bundled upstream components.
+ *
+ * The desktop app is excluded on purpose: it is our own release line, published
+ * through Gitee and the signed manifest, and no remote repository can be ahead
+ * of the version we are about to build.
+ */
 export async function readRemoteComponentVersions() {
-  const [piAgentDesktop, pi, piWeb] = await Promise.all([
-    fetchLatestRelease(componentRepositories["pi-agent-desktop"], { allowMissing: true }),
+  const [pi, piWeb] = await Promise.all([
     fetchLatestRelease(componentRepositories.pi),
     fetchLatestRelease(componentRepositories["pi-web"]),
   ]);
-  return { "pi-agent-desktop": piAgentDesktop, pi, "pi-web": piWeb };
+  return { pi, "pi-web": piWeb };
 }
 
 export function createComponentManifest(versions, repositories = componentRepositories) {

@@ -1,5 +1,5 @@
 diff --git a/.gitignore b/.gitignore
-index 24221a18..35e71990 100644
+index 24221a1..35e7199 100644
 --- a/.gitignore
 +++ b/.gitignore
 @@ -45,3 +45,9 @@ yarn-error.log*
@@ -13,7 +13,7 @@ index 24221a18..35e71990 100644
 +# Isolated desktop build output (scripts/prepare-desktop.mjs)
 +/.next-desktop/
 diff --git a/AGENTS.md b/AGENTS.md
-index 4d42cc9a..a11cdb6d 100644
+index 4d42cc9..a11cdb6 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
 @@ -172,9 +172,18 @@ Location: `~/.pi/agent/sessions/<encoded-cwd>/<timestamp>_<uuid>.jsonl`
@@ -37,7 +37,7 @@ index 4d42cc9a..a11cdb6d 100644
  This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
  
 diff --git a/app/api/agent/new/route.ts b/app/api/agent/new/route.ts
-index 687833b8..cffd29f1 100644
+index 687833b..cffd29f 100644
 --- a/app/api/agent/new/route.ts
 +++ b/app/api/agent/new/route.ts
 @@ -6,6 +6,7 @@ import { allowFileRoot } from "@/lib/file-access";
@@ -96,7 +96,7 @@ index 687833b8..cffd29f1 100644
          ? { provider: state.model.provider, modelId: state.model.id }
 diff --git a/app/api/agent/tasks/route.ts b/app/api/agent/tasks/route.ts
 new file mode 100644
-index 00000000..2beab473
+index 0000000..2beab47
 --- /dev/null
 +++ b/app/api/agent/tasks/route.ts
 @@ -0,0 +1,13 @@
@@ -115,7 +115,7 @@ index 00000000..2beab473
 +}
 diff --git a/app/api/artifacts/favorite/route.ts b/app/api/artifacts/favorite/route.ts
 new file mode 100644
-index 00000000..a568814e
+index 0000000..a568814
 --- /dev/null
 +++ b/app/api/artifacts/favorite/route.ts
 @@ -0,0 +1,43 @@
@@ -164,7 +164,7 @@ index 00000000..a568814e
 +}
 diff --git a/app/api/artifacts/file/route.ts b/app/api/artifacts/file/route.ts
 new file mode 100644
-index 00000000..fdd4fee5
+index 0000000..fdd4fee
 --- /dev/null
 +++ b/app/api/artifacts/file/route.ts
 @@ -0,0 +1,68 @@
@@ -238,7 +238,7 @@ index 00000000..fdd4fee5
 +}
 diff --git a/app/api/artifacts/item/route.ts b/app/api/artifacts/item/route.ts
 new file mode 100644
-index 00000000..b7a5edbf
+index 0000000..b7a5edb
 --- /dev/null
 +++ b/app/api/artifacts/item/route.ts
 @@ -0,0 +1,43 @@
@@ -287,7 +287,7 @@ index 00000000..b7a5edbf
 +}
 diff --git a/app/api/artifacts/route.ts b/app/api/artifacts/route.ts
 new file mode 100644
-index 00000000..2a2f9725
+index 0000000..2a2f972
 --- /dev/null
 +++ b/app/api/artifacts/route.ts
 @@ -0,0 +1,23 @@
@@ -316,7 +316,7 @@ index 00000000..2a2f9725
 +}
 diff --git a/app/api/artifacts/settings/route.ts b/app/api/artifacts/settings/route.ts
 new file mode 100644
-index 00000000..78c709fe
+index 0000000..78c709f
 --- /dev/null
 +++ b/app/api/artifacts/settings/route.ts
 @@ -0,0 +1,30 @@
@@ -352,7 +352,7 @@ index 00000000..78c709fe
 +}
 diff --git a/app/api/calendar/route.ts b/app/api/calendar/route.ts
 new file mode 100644
-index 00000000..bf019c34
+index 0000000..bf019c3
 --- /dev/null
 +++ b/app/api/calendar/route.ts
 @@ -0,0 +1,45 @@
@@ -403,7 +403,7 @@ index 00000000..bf019c34
 +}
 diff --git a/app/api/chat-attachments/extract/route.ts b/app/api/chat-attachments/extract/route.ts
 new file mode 100644
-index 00000000..c9d7b301
+index 0000000..c9d7b30
 --- /dev/null
 +++ b/app/api/chat-attachments/extract/route.ts
 @@ -0,0 +1,39 @@
@@ -448,7 +448,7 @@ index 00000000..c9d7b301
 +}
 diff --git a/app/api/chat-downloads/reveal/route.ts b/app/api/chat-downloads/reveal/route.ts
 new file mode 100644
-index 00000000..7bcc468c
+index 0000000..7bcc468
 --- /dev/null
 +++ b/app/api/chat-downloads/reveal/route.ts
 @@ -0,0 +1,46 @@
@@ -500,7 +500,7 @@ index 00000000..7bcc468c
 +}
 diff --git a/app/api/chat-folder/reveal/route.ts b/app/api/chat-folder/reveal/route.ts
 new file mode 100644
-index 00000000..ade5967f
+index 0000000..ade5967
 --- /dev/null
 +++ b/app/api/chat-folder/reveal/route.ts
 @@ -0,0 +1,48 @@
@@ -554,7 +554,7 @@ index 00000000..ade5967f
 +}
 diff --git a/app/api/chat-settings/route.ts b/app/api/chat-settings/route.ts
 new file mode 100644
-index 00000000..163d6d14
+index 0000000..163d6d1
 --- /dev/null
 +++ b/app/api/chat-settings/route.ts
 @@ -0,0 +1,38 @@
@@ -598,7 +598,7 @@ index 00000000..163d6d14
 +}
 diff --git a/app/api/chat-workspace/route.ts b/app/api/chat-workspace/route.ts
 new file mode 100644
-index 00000000..d43d19a7
+index 0000000..d43d19a
 --- /dev/null
 +++ b/app/api/chat-workspace/route.ts
 @@ -0,0 +1,22 @@
@@ -626,7 +626,7 @@ index 00000000..d43d19a7
 +}
 diff --git a/app/api/desktop/fonts/route.test.mjs b/app/api/desktop/fonts/route.test.mjs
 new file mode 100644
-index 00000000..5851ad79
+index 0000000..5851ad7
 --- /dev/null
 +++ b/app/api/desktop/fonts/route.test.mjs
 @@ -0,0 +1,24 @@
@@ -656,7 +656,7 @@ index 00000000..5851ad79
 +});
 diff --git a/app/api/desktop/fonts/route.ts b/app/api/desktop/fonts/route.ts
 new file mode 100644
-index 00000000..5ca44377
+index 0000000..5ca4437
 --- /dev/null
 +++ b/app/api/desktop/fonts/route.ts
 @@ -0,0 +1,16 @@
@@ -678,7 +678,7 @@ index 00000000..5ca44377
 +}
 diff --git a/app/api/desktop/identity/route.test.mjs b/app/api/desktop/identity/route.test.mjs
 new file mode 100644
-index 00000000..d95e804e
+index 0000000..d95e804
 --- /dev/null
 +++ b/app/api/desktop/identity/route.test.mjs
 @@ -0,0 +1,28 @@
@@ -712,7 +712,7 @@ index 00000000..d95e804e
 +});
 diff --git a/app/api/desktop/identity/route.ts b/app/api/desktop/identity/route.ts
 new file mode 100644
-index 00000000..0ff0ec79
+index 0000000..0ff0ec7
 --- /dev/null
 +++ b/app/api/desktop/identity/route.ts
 @@ -0,0 +1,32 @@
@@ -750,7 +750,7 @@ index 00000000..0ff0ec79
 +}
 diff --git a/app/api/desktop/read-images/route.ts b/app/api/desktop/read-images/route.ts
 new file mode 100644
-index 00000000..d4f9d680
+index 0000000..d4f9d68
 --- /dev/null
 +++ b/app/api/desktop/read-images/route.ts
 @@ -0,0 +1,101 @@
@@ -857,7 +857,7 @@ index 00000000..d4f9d680
 +}
 diff --git a/app/api/desktop/routes.test.mjs b/app/api/desktop/routes.test.mjs
 new file mode 100644
-index 00000000..8d0b4f46
+index 0000000..8d0b4f4
 --- /dev/null
 +++ b/app/api/desktop/routes.test.mjs
 @@ -0,0 +1,166 @@
@@ -1029,7 +1029,7 @@ index 00000000..8d0b4f46
 +});
 diff --git a/app/api/desktop/save/route.ts b/app/api/desktop/save/route.ts
 new file mode 100644
-index 00000000..8abe23ab
+index 0000000..8abe23a
 --- /dev/null
 +++ b/app/api/desktop/save/route.ts
 @@ -0,0 +1,118 @@
@@ -1152,7 +1152,7 @@ index 00000000..8abe23ab
 +  }
 +}
 diff --git a/app/api/open-in-explorer/route.ts b/app/api/open-in-explorer/route.ts
-index c0af3953..9817e7ef 100644
+index c0af395..9817e7e 100644
 --- a/app/api/open-in-explorer/route.ts
 +++ b/app/api/open-in-explorer/route.ts
 @@ -2,7 +2,8 @@ import { stat } from "fs/promises";
@@ -1176,7 +1176,7 @@ index c0af3953..9817e7ef 100644
    return { supported: true, reason: null };
  }
 diff --git a/app/api/push/subscribe/route.ts b/app/api/push/subscribe/route.ts
-index af7e51a3..b65fe496 100644
+index af7e51a..b65fe49 100644
 --- a/app/api/push/subscribe/route.ts
 +++ b/app/api/push/subscribe/route.ts
 @@ -1,5 +1,6 @@
@@ -1204,7 +1204,7 @@ index af7e51a3..b65fe496 100644
  }
 diff --git a/app/api/relay/devices/[id]/route.ts b/app/api/relay/devices/[id]/route.ts
 new file mode 100644
-index 00000000..e84b3ccc
+index 0000000..e84b3cc
 --- /dev/null
 +++ b/app/api/relay/devices/[id]/route.ts
 @@ -0,0 +1,25 @@
@@ -1235,7 +1235,7 @@ index 00000000..e84b3ccc
 +}
 diff --git a/app/api/relay/pairing/[id]/route.ts b/app/api/relay/pairing/[id]/route.ts
 new file mode 100644
-index 00000000..b66c0dec
+index 0000000..b66c0de
 --- /dev/null
 +++ b/app/api/relay/pairing/[id]/route.ts
 @@ -0,0 +1,26 @@
@@ -1267,7 +1267,7 @@ index 00000000..b66c0dec
 +}
 diff --git a/app/api/relay/pairing/route.ts b/app/api/relay/pairing/route.ts
 new file mode 100644
-index 00000000..bc0f7bf6
+index 0000000..bc0f7bf
 --- /dev/null
 +++ b/app/api/relay/pairing/route.ts
 @@ -0,0 +1,19 @@
@@ -1292,7 +1292,7 @@ index 00000000..bc0f7bf6
 +}
 diff --git a/app/api/relay/route.ts b/app/api/relay/route.ts
 new file mode 100644
-index 00000000..6998c25d
+index 0000000..6998c25
 --- /dev/null
 +++ b/app/api/relay/route.ts
 @@ -0,0 +1,52 @@
@@ -1350,7 +1350,7 @@ index 00000000..6998c25d
 +}
 diff --git a/app/api/remote-access/route.ts b/app/api/remote-access/route.ts
 new file mode 100644
-index 00000000..4ad9ad4c
+index 0000000..4ad9ad4
 --- /dev/null
 +++ b/app/api/remote-access/route.ts
 @@ -0,0 +1,46 @@
@@ -1402,7 +1402,7 @@ index 00000000..4ad9ad4c
 +}
 diff --git a/app/api/scheduled-tasks/[id]/route.ts b/app/api/scheduled-tasks/[id]/route.ts
 new file mode 100644
-index 00000000..440a252e
+index 0000000..440a252
 --- /dev/null
 +++ b/app/api/scheduled-tasks/[id]/route.ts
 @@ -0,0 +1,63 @@
@@ -1471,7 +1471,7 @@ index 00000000..440a252e
 +}
 diff --git a/app/api/scheduled-tasks/[id]/run/route.ts b/app/api/scheduled-tasks/[id]/run/route.ts
 new file mode 100644
-index 00000000..2f55e140
+index 0000000..2f55e14
 --- /dev/null
 +++ b/app/api/scheduled-tasks/[id]/run/route.ts
 @@ -0,0 +1,25 @@
@@ -1502,7 +1502,7 @@ index 00000000..2f55e140
 +}
 diff --git a/app/api/scheduled-tasks/[id]/runs/[runId]/seen/route.ts b/app/api/scheduled-tasks/[id]/runs/[runId]/seen/route.ts
 new file mode 100644
-index 00000000..8fa734d9
+index 0000000..8fa734d
 --- /dev/null
 +++ b/app/api/scheduled-tasks/[id]/runs/[runId]/seen/route.ts
 @@ -0,0 +1,22 @@
@@ -1530,7 +1530,7 @@ index 00000000..8fa734d9
 +}
 diff --git a/app/api/scheduled-tasks/[id]/runs/route.ts b/app/api/scheduled-tasks/[id]/runs/route.ts
 new file mode 100644
-index 00000000..6931ef5b
+index 0000000..6931ef5
 --- /dev/null
 +++ b/app/api/scheduled-tasks/[id]/runs/route.ts
 @@ -0,0 +1,26 @@
@@ -1562,7 +1562,7 @@ index 00000000..6931ef5b
 +}
 diff --git a/app/api/scheduled-tasks/events/route.ts b/app/api/scheduled-tasks/events/route.ts
 new file mode 100644
-index 00000000..935e618a
+index 0000000..935e618
 --- /dev/null
 +++ b/app/api/scheduled-tasks/events/route.ts
 @@ -0,0 +1,41 @@
@@ -1609,7 +1609,7 @@ index 00000000..935e618a
 +}
 diff --git a/app/api/scheduled-tasks/preview/route.ts b/app/api/scheduled-tasks/preview/route.ts
 new file mode 100644
-index 00000000..55bf2591
+index 0000000..55bf259
 --- /dev/null
 +++ b/app/api/scheduled-tasks/preview/route.ts
 @@ -0,0 +1,38 @@
@@ -1653,7 +1653,7 @@ index 00000000..55bf2591
 +}
 diff --git a/app/api/scheduled-tasks/route.ts b/app/api/scheduled-tasks/route.ts
 new file mode 100644
-index 00000000..cfa4abc7
+index 0000000..cfa4abc
 --- /dev/null
 +++ b/app/api/scheduled-tasks/route.ts
 @@ -0,0 +1,39 @@
@@ -1698,7 +1698,7 @@ index 00000000..cfa4abc7
 +}
 diff --git a/app/api/scheduled-tasks/scheduler/takeover/route.ts b/app/api/scheduled-tasks/scheduler/takeover/route.ts
 new file mode 100644
-index 00000000..16276ce6
+index 0000000..16276ce
 --- /dev/null
 +++ b/app/api/scheduled-tasks/scheduler/takeover/route.ts
 @@ -0,0 +1,25 @@
@@ -1729,7 +1729,7 @@ index 00000000..16276ce6
 +}
 diff --git a/app/api/sessions/[id]/chat-access/route.ts b/app/api/sessions/[id]/chat-access/route.ts
 new file mode 100644
-index 00000000..adfdd511
+index 0000000..adfdd51
 --- /dev/null
 +++ b/app/api/sessions/[id]/chat-access/route.ts
 @@ -0,0 +1,96 @@
@@ -1831,7 +1831,7 @@ index 00000000..adfdd511
 +}
 diff --git a/app/api/sessions/[id]/continue-in-project/route.ts b/app/api/sessions/[id]/continue-in-project/route.ts
 new file mode 100644
-index 00000000..81be35f5
+index 0000000..81be35f
 --- /dev/null
 +++ b/app/api/sessions/[id]/continue-in-project/route.ts
 @@ -0,0 +1,117 @@
@@ -1954,7 +1954,7 @@ index 00000000..81be35f5
 +}
 diff --git a/app/api/terminal/settings/route.test.mjs b/app/api/terminal/settings/route.test.mjs
 new file mode 100644
-index 00000000..80af6b46
+index 0000000..80af6b4
 --- /dev/null
 +++ b/app/api/terminal/settings/route.test.mjs
 @@ -0,0 +1,72 @@
@@ -2032,7 +2032,7 @@ index 00000000..80af6b46
 +});
 diff --git a/app/api/terminal/settings/route.ts b/app/api/terminal/settings/route.ts
 new file mode 100644
-index 00000000..9ed5a38c
+index 0000000..9ed5a38
 --- /dev/null
 +++ b/app/api/terminal/settings/route.ts
 @@ -0,0 +1,34 @@
@@ -2072,7 +2072,7 @@ index 00000000..9ed5a38c
 +}
 diff --git a/app/api/updates/route.test.mjs b/app/api/updates/route.test.mjs
 new file mode 100644
-index 00000000..0be5dbe8
+index 0000000..0be5dbe
 --- /dev/null
 +++ b/app/api/updates/route.test.mjs
 @@ -0,0 +1,122 @@
@@ -2200,7 +2200,7 @@ index 00000000..0be5dbe8
 +});
 diff --git a/app/api/updates/route.ts b/app/api/updates/route.ts
 new file mode 100644
-index 00000000..d9f2072e
+index 0000000..d9f2072
 --- /dev/null
 +++ b/app/api/updates/route.ts
 @@ -0,0 +1,239 @@
@@ -2445,7 +2445,7 @@ index 00000000..d9f2072e
 +}
 diff --git a/app/api/versions/route.test.mjs b/app/api/versions/route.test.mjs
 new file mode 100644
-index 00000000..0090f341
+index 0000000..0090f34
 --- /dev/null
 +++ b/app/api/versions/route.test.mjs
 @@ -0,0 +1,46 @@
@@ -2497,7 +2497,7 @@ index 00000000..0090f341
 +});
 diff --git a/app/api/versions/route.ts b/app/api/versions/route.ts
 new file mode 100644
-index 00000000..ce2976a5
+index 0000000..ce2976a
 --- /dev/null
 +++ b/app/api/versions/route.ts
 @@ -0,0 +1,70 @@
@@ -2573,7 +2573,7 @@ index 00000000..ce2976a5
 +}
 diff --git a/app/dartbin-beautify.css b/app/dartbin-beautify.css
 new file mode 100644
-index 00000000..d515db5d
+index 0000000..d515db5
 --- /dev/null
 +++ b/app/dartbin-beautify.css
 @@ -0,0 +1,812 @@
@@ -3391,7 +3391,7 @@ index 00000000..d515db5d
 +}
 diff --git a/app/dartbin-ported.css b/app/dartbin-ported.css
 new file mode 100644
-index 00000000..31a603da
+index 0000000..31a603d
 --- /dev/null
 +++ b/app/dartbin-ported.css
 @@ -0,0 +1,3011 @@
@@ -6408,10 +6408,10 @@ index 00000000..31a603da
 +}
 diff --git a/app/dartbin-theme.css b/app/dartbin-theme.css
 new file mode 100644
-index 00000000..1cb4f371
+index 0000000..62b3f54
 --- /dev/null
 +++ b/app/dartbin-theme.css
-@@ -0,0 +1,909 @@
+@@ -0,0 +1,960 @@
 +/* ==========================================================================
 +   DartBin theme layer — Antigravity-inspired visual system.
 +
@@ -7320,6 +7320,57 @@ index 00000000..1cb4f371
 +  margin-left: 8px;
 +  color: var(--danger);
 +  font-size: var(--fs-caption);
++}
++
++/* ---- Frameless window chrome ----------------------------------------------
++   Windows/Linux remove the native title bar and draw minimize/maximize/close
++   in the topbar; macOS instead keeps its traffic lights and insets the rows
++   around them. These rules used to live in app/native-theme.css, which the
++   layer no longer imports, so the three buttons rendered as bare 10px icons. */
++:root {
++  --mac-traffic-light-inset: 78px;
++}
++
++.app-topbar--mac-inset,
++.right-panel-tab-strip--mac-inset {
++  padding-left: var(--mac-traffic-light-inset) !important;
++}
++
++.window-controls {
++  display: flex;
++  align-items: stretch;
++  height: 100%;
++  margin-left: auto;
++  flex-shrink: 0;
++}
++
++.window-control-btn {
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  width: 46px;
++  height: 100%;
++  padding: 0;
++  border: 0;
++  background: transparent;
++  color: var(--text-muted);
++  cursor: pointer;
++  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
++}
++
++.window-control-btn:hover {
++  background: var(--bg-hover);
++  color: var(--text);
++}
++
++.window-control-btn--close:hover {
++  background: #e81123;
++  color: #fff;
++}
++
++.app-topbar-actions ~ .window-controls,
++.main-file-toggle ~ .window-controls {
++  margin-left: 0;
 +}
 diff --git a/app/favicon.ico b/app/favicon.ico
 index 2da6b7dc00c64c59ef23cff153a6051478ad9315..2acc44efcbc785ddceb4055d2c31ba071e017e41 100644
@@ -28054,7 +28105,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/app/layout.tsx b/app/layout.tsx
-index ebf92a44..56ec475f 100644
+index ebf92a4..56ec475 100644
 --- a/app/layout.tsx
 +++ b/app/layout.tsx
 @@ -1,6 +1,7 @@
@@ -28116,7 +28167,7 @@ index ebf92a44..56ec475f 100644
    formatDetection: {
      telephone: false,
 diff --git a/app/login/page.tsx b/app/login/page.tsx
-index 2006cadc..51c32e9f 100644
+index 2006cad..51c32e9 100644
 --- a/app/login/page.tsx
 +++ b/app/login/page.tsx
 @@ -4,6 +4,7 @@ import Image from "next/image";
@@ -28140,7 +28191,7 @@ index 2006cadc..51c32e9f 100644
            </div>
          </header>
 diff --git a/app/manifest.test.mjs b/app/manifest.test.mjs
-index 5040e016..7505e56d 100644
+index 5040e01..7505e56 100644
 --- a/app/manifest.test.mjs
 +++ b/app/manifest.test.mjs
 @@ -18,14 +18,14 @@ test("manifest route reads the app name at runtime without changing other metada
@@ -28163,7 +28214,7 @@ index 5040e016..7505e56d 100644
        ["  工作 Pi 🚀 \n", "工作 Pi 🚀"],
        ["Another Pi", "Another Pi"],
 diff --git a/app/manifest.webmanifest/route.ts b/app/manifest.webmanifest/route.ts
-index 58f8888d..7e25f92a 100644
+index 58f8888..7e25f92 100644
 --- a/app/manifest.webmanifest/route.ts
 +++ b/app/manifest.webmanifest/route.ts
 @@ -1,9 +1,10 @@
@@ -28196,7 +28247,7 @@ index 58f8888d..7e25f92a 100644
          purpose: "any",
 diff --git a/app/native-theme.css b/app/native-theme.css
 new file mode 100644
-index 00000000..6585ce8d
+index 0000000..6585ce8
 --- /dev/null
 +++ b/app/native-theme.css
 @@ -0,0 +1,11903 @@
@@ -40105,7 +40156,7 @@ index 00000000..6585ce8d
 +
 diff --git a/components/AppCombobox.tsx b/components/AppCombobox.tsx
 new file mode 100644
-index 00000000..5112473d
+index 0000000..5112473
 --- /dev/null
 +++ b/components/AppCombobox.tsx
 @@ -0,0 +1,82 @@
@@ -40193,7 +40244,7 @@ index 00000000..5112473d
 +}
 diff --git a/components/AppSelect.tsx b/components/AppSelect.tsx
 new file mode 100644
-index 00000000..47ee31ef
+index 0000000..47ee31e
 --- /dev/null
 +++ b/components/AppSelect.tsx
 @@ -0,0 +1,63 @@
@@ -40261,7 +40312,7 @@ index 00000000..47ee31ef
 +  );
 +}
 diff --git a/components/AppShell.tsx b/components/AppShell.tsx
-index 9bd10e76..629be588 100644
+index 9bd10e7..629be58 100644
 --- a/components/AppShell.tsx
 +++ b/components/AppShell.tsx
 @@ -5,8 +5,14 @@ import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, use
@@ -41020,7 +41071,7 @@ index 9bd10e76..629be588 100644
  }
 diff --git a/components/AppUpdatesSection.tsx b/components/AppUpdatesSection.tsx
 new file mode 100644
-index 00000000..f8cc7021
+index 0000000..f8cc702
 --- /dev/null
 +++ b/components/AppUpdatesSection.tsx
 @@ -0,0 +1,173 @@
@@ -41199,7 +41250,7 @@ index 00000000..f8cc7021
 +}
 diff --git a/components/ArtifactCard.tsx b/components/ArtifactCard.tsx
 new file mode 100644
-index 00000000..baea275e
+index 0000000..baea275
 --- /dev/null
 +++ b/components/ArtifactCard.tsx
 @@ -0,0 +1,167 @@
@@ -41372,7 +41423,7 @@ index 00000000..baea275e
 +}
 diff --git a/components/ArtifactPanel.tsx b/components/ArtifactPanel.tsx
 new file mode 100644
-index 00000000..34102d57
+index 0000000..34102d5
 --- /dev/null
 +++ b/components/ArtifactPanel.tsx
 @@ -0,0 +1,36 @@
@@ -41414,7 +41465,7 @@ index 00000000..34102d57
 +}
 diff --git a/components/ArtifactView.tsx b/components/ArtifactView.tsx
 new file mode 100644
-index 00000000..fd674965
+index 0000000..fd67496
 --- /dev/null
 +++ b/components/ArtifactView.tsx
 @@ -0,0 +1,278 @@
@@ -41698,7 +41749,7 @@ index 00000000..fd674965
 +}
 diff --git a/components/ArtifactsSettingRow.tsx b/components/ArtifactsSettingRow.tsx
 new file mode 100644
-index 00000000..0a42767d
+index 0000000..0a42767
 --- /dev/null
 +++ b/components/ArtifactsSettingRow.tsx
 @@ -0,0 +1,21 @@
@@ -41724,7 +41775,7 @@ index 00000000..0a42767d
 +  );
 +}
 diff --git a/components/BranchNavigator.tsx b/components/BranchNavigator.tsx
-index a5e709bb..5ad18438 100644
+index a5e709b..5ad1843 100644
 --- a/components/BranchNavigator.tsx
 +++ b/components/BranchNavigator.tsx
 @@ -325,6 +325,7 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, inline, cont
@@ -41746,7 +41797,7 @@ index a5e709bb..5ad18438 100644
              fontSize: 11,
 diff --git a/components/ChartBlock.test.mjs b/components/ChartBlock.test.mjs
 new file mode 100644
-index 00000000..e03a0123
+index 0000000..e03a012
 --- /dev/null
 +++ b/components/ChartBlock.test.mjs
 @@ -0,0 +1,50 @@
@@ -41802,7 +41853,7 @@ index 00000000..e03a0123
 +});
 diff --git a/components/ChartBlock.tsx b/components/ChartBlock.tsx
 new file mode 100644
-index 00000000..aee5f05b
+index 0000000..aee5f05
 --- /dev/null
 +++ b/components/ChartBlock.tsx
 @@ -0,0 +1,297 @@
@@ -42105,7 +42156,7 @@ index 00000000..aee5f05b
 +}
 diff --git a/components/ChatAccessRows.test.mjs b/components/ChatAccessRows.test.mjs
 new file mode 100644
-index 00000000..7176a4b8
+index 0000000..7176a4b
 --- /dev/null
 +++ b/components/ChatAccessRows.test.mjs
 @@ -0,0 +1,94 @@
@@ -42205,7 +42256,7 @@ index 00000000..7176a4b8
 +});
 diff --git a/components/ChatAccessRows.tsx b/components/ChatAccessRows.tsx
 new file mode 100644
-index 00000000..1479d95c
+index 0000000..1479d95
 --- /dev/null
 +++ b/components/ChatAccessRows.tsx
 @@ -0,0 +1,198 @@
@@ -42408,7 +42459,7 @@ index 00000000..1479d95c
 +  );
 +}
 diff --git a/components/ChatInput.tsx b/components/ChatInput.tsx
-index c1a71d67..69935ae6 100644
+index c1a71d6..69935ae 100644
 --- a/components/ChatInput.tsx
 +++ b/components/ChatInput.tsx
 @@ -1,5 +1,6 @@
@@ -42764,7 +42815,7 @@ index c1a71d67..69935ae6 100644
    );
 diff --git a/components/ChatShellPrompt.tsx b/components/ChatShellPrompt.tsx
 new file mode 100644
-index 00000000..dd983a86
+index 0000000..dd983a8
 --- /dev/null
 +++ b/components/ChatShellPrompt.tsx
 @@ -0,0 +1,30 @@
@@ -42799,7 +42850,7 @@ index 00000000..dd983a86
 +  );
 +}
 diff --git a/components/ChatWindow.tsx b/components/ChatWindow.tsx
-index ddcad8ce..2fc00e81 100644
+index ddcad8c..2fc00e8 100644
 --- a/components/ChatWindow.tsx
 +++ b/components/ChatWindow.tsx
 @@ -1,5 +1,6 @@
@@ -43008,7 +43059,7 @@ index ddcad8ce..2fc00e81 100644
          )}
 diff --git a/components/ChatsSection.tsx b/components/ChatsSection.tsx
 new file mode 100644
-index 00000000..6f7e5b91
+index 0000000..6f7e5b9
 --- /dev/null
 +++ b/components/ChatsSection.tsx
 @@ -0,0 +1,199 @@
@@ -43213,7 +43264,7 @@ index 00000000..6f7e5b91
 +}
 diff --git a/components/ChatsSectionMenu.tsx b/components/ChatsSectionMenu.tsx
 new file mode 100644
-index 00000000..67f4cac2
+index 0000000..67f4cac
 --- /dev/null
 +++ b/components/ChatsSectionMenu.tsx
 @@ -0,0 +1,48 @@
@@ -43267,7 +43318,7 @@ index 00000000..67f4cac2
 +}
 diff --git a/components/ChatsSettingsSection.tsx b/components/ChatsSettingsSection.tsx
 new file mode 100644
-index 00000000..7fecb7bd
+index 0000000..7fecb7b
 --- /dev/null
 +++ b/components/ChatsSettingsSection.tsx
 @@ -0,0 +1,170 @@
@@ -43443,7 +43494,7 @@ index 00000000..7fecb7bd
 +}
 diff --git a/components/ChatsSidebarRow.tsx b/components/ChatsSidebarRow.tsx
 new file mode 100644
-index 00000000..cf148778
+index 0000000..cf14877
 --- /dev/null
 +++ b/components/ChatsSidebarRow.tsx
 @@ -0,0 +1,45 @@
@@ -43494,7 +43545,7 @@ index 00000000..cf148778
 +}
 diff --git a/components/ConversationFind.tsx b/components/ConversationFind.tsx
 new file mode 100644
-index 00000000..8cd9e6ea
+index 0000000..8cd9e6e
 --- /dev/null
 +++ b/components/ConversationFind.tsx
 @@ -0,0 +1,158 @@
@@ -43658,7 +43709,7 @@ index 00000000..8cd9e6ea
 +}
 diff --git a/components/DomContextMenuHost.tsx b/components/DomContextMenuHost.tsx
 new file mode 100644
-index 00000000..024ae3a7
+index 0000000..024ae3a
 --- /dev/null
 +++ b/components/DomContextMenuHost.tsx
 @@ -0,0 +1,262 @@
@@ -43926,7 +43977,7 @@ index 00000000..024ae3a7
 +}
 diff --git a/components/HtmlPreviewBlock.tsx b/components/HtmlPreviewBlock.tsx
 new file mode 100644
-index 00000000..4c56bf02
+index 0000000..4c56bf0
 --- /dev/null
 +++ b/components/HtmlPreviewBlock.tsx
 @@ -0,0 +1,295 @@
@@ -44227,7 +44278,7 @@ index 00000000..4c56bf02
 +}
 diff --git a/components/HtmlPreviewErrorBar.test.mjs b/components/HtmlPreviewErrorBar.test.mjs
 new file mode 100644
-index 00000000..e31cd1fb
+index 0000000..e31cd1f
 --- /dev/null
 +++ b/components/HtmlPreviewErrorBar.test.mjs
 @@ -0,0 +1,26 @@
@@ -44259,7 +44310,7 @@ index 00000000..e31cd1fb
 +});
 diff --git a/components/HtmlPreviewErrorBar.tsx b/components/HtmlPreviewErrorBar.tsx
 new file mode 100644
-index 00000000..3de0dcbe
+index 0000000..3de0dcb
 --- /dev/null
 +++ b/components/HtmlPreviewErrorBar.tsx
 @@ -0,0 +1,61 @@
@@ -44325,7 +44376,7 @@ index 00000000..3de0dcbe
 +  );
 +}
 diff --git a/components/MarkdownBody.tsx b/components/MarkdownBody.tsx
-index e9b5a912..d664bf64 100644
+index e9b5a91..d664bf6 100644
 --- a/components/MarkdownBody.tsx
 +++ b/components/MarkdownBody.tsx
 @@ -11,10 +11,15 @@ import { isAudioPath, isVideoPath } from "@/lib/file-types";
@@ -44383,7 +44434,7 @@ index e9b5a912..d664bf64 100644
          <code
            className="markdown-inline-code"
 diff --git a/components/MermaidBlock.tsx b/components/MermaidBlock.tsx
-index 3c2b0465..aae66998 100644
+index 3c2b046..aae6699 100644
 --- a/components/MermaidBlock.tsx
 +++ b/components/MermaidBlock.tsx
 @@ -1,6 +1,6 @@
@@ -44462,7 +44513,7 @@ index 3c2b0465..aae66998 100644
              aria-label={t("i18n.openMermaidViewer")}
              onClick={() => setZoomOpen(true)}
 diff --git a/components/MessageView.tsx b/components/MessageView.tsx
-index 4fe6353e..c46f0d17 100644
+index 4fe6353..c46f0d1 100644
 --- a/components/MessageView.tsx
 +++ b/components/MessageView.tsx
 @@ -31,6 +31,7 @@ import type { SubagentToolDetails } from "@/lib/subagent-extension";
@@ -44507,7 +44558,7 @@ index 4fe6353e..c46f0d17 100644
        {imageUnsupportedBy && (
          <div
 diff --git a/components/ModelSelector.tsx b/components/ModelSelector.tsx
-index ce30a65c..28c9e6d9 100644
+index ce30a65..28c9e6d 100644
 --- a/components/ModelSelector.tsx
 +++ b/components/ModelSelector.tsx
 @@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
@@ -44568,7 +44619,7 @@ index ce30a65c..28c9e6d9 100644
              style={{
                position: "fixed",
 diff --git a/components/NewSessionContextBar.tsx b/components/NewSessionContextBar.tsx
-index 4ff12258..b08d9a23 100644
+index 4ff1225..b08d9a2 100644
 --- a/components/NewSessionContextBar.tsx
 +++ b/components/NewSessionContextBar.tsx
 @@ -2,17 +2,22 @@
@@ -44633,7 +44684,7 @@ index 4ff12258..b08d9a23 100644
    );
  }
 diff --git a/components/PiWebTitle.tsx b/components/PiWebTitle.tsx
-index b9e6ddec..378efcc2 100644
+index b9e6dde..378efcc 100644
 --- a/components/PiWebTitle.tsx
 +++ b/components/PiWebTitle.tsx
 @@ -1,17 +1,19 @@
@@ -44659,7 +44710,7 @@ index b9e6ddec..378efcc2 100644
  export const VERSION_SHOWN_MS = 3000;
  /** The text settles left to right over its length times this many frames. */
 diff --git a/components/PwaRegistration.tsx b/components/PwaRegistration.tsx
-index d5c6af9e..bd862a8e 100644
+index d5c6af9..bd862a8 100644
 --- a/components/PwaRegistration.tsx
 +++ b/components/PwaRegistration.tsx
 @@ -16,7 +16,7 @@ export function PwaRegistration() {
@@ -44673,7 +44724,7 @@ index d5c6af9e..bd862a8e 100644
  
 diff --git a/components/RelaySection.tsx b/components/RelaySection.tsx
 new file mode 100644
-index 00000000..4b90fc59
+index 0000000..4b90fc5
 --- /dev/null
 +++ b/components/RelaySection.tsx
 @@ -0,0 +1,258 @@
@@ -44937,7 +44988,7 @@ index 00000000..4b90fc59
 +}
 diff --git a/components/RemoteAccessSection.tsx b/components/RemoteAccessSection.tsx
 new file mode 100644
-index 00000000..90b8b870
+index 0000000..90b8b87
 --- /dev/null
 +++ b/components/RemoteAccessSection.tsx
 @@ -0,0 +1,190 @@
@@ -45133,7 +45184,7 @@ index 00000000..90b8b870
 +}
 diff --git a/components/SavedFileCard.test.mjs b/components/SavedFileCard.test.mjs
 new file mode 100644
-index 00000000..aa9dd3b4
+index 0000000..aa9dd3b
 --- /dev/null
 +++ b/components/SavedFileCard.test.mjs
 @@ -0,0 +1,29 @@
@@ -45168,7 +45219,7 @@ index 00000000..aa9dd3b4
 +});
 diff --git a/components/SavedFileCard.tsx b/components/SavedFileCard.tsx
 new file mode 100644
-index 00000000..e47532b7
+index 0000000..e47532b
 --- /dev/null
 +++ b/components/SavedFileCard.tsx
 @@ -0,0 +1,66 @@
@@ -45240,7 +45291,7 @@ index 00000000..e47532b7
 +}
 diff --git a/components/ServerSwitchSettingRow.tsx b/components/ServerSwitchSettingRow.tsx
 new file mode 100644
-index 00000000..c6040408
+index 0000000..c604040
 --- /dev/null
 +++ b/components/ServerSwitchSettingRow.tsx
 @@ -0,0 +1,85 @@
@@ -45330,7 +45381,7 @@ index 00000000..c6040408
 +  );
 +}
 diff --git a/components/SessionSidebar.tsx b/components/SessionSidebar.tsx
-index f9acd8d9..ab154e9a 100644
+index f9acd8d..ab154e9 100644
 --- a/components/SessionSidebar.tsx
 +++ b/components/SessionSidebar.tsx
 @@ -123,10 +123,15 @@ import { useSessionUiState } from "@/hooks/useSessionUiState";
@@ -45545,7 +45596,7 @@ index f9acd8d9..ab154e9a 100644
                  {...treeProps}
                  rows={model.rows}
 diff --git a/components/SettingsPanel.tsx b/components/SettingsPanel.tsx
-index 717a02f3..93639a48 100644
+index 717a02f..93639a4 100644
 --- a/components/SettingsPanel.tsx
 +++ b/components/SettingsPanel.tsx
 @@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
@@ -45664,7 +45715,7 @@ index 717a02f3..93639a48 100644
                status and load again in place when trusting from Settings › MCP changes it. */}
 diff --git a/components/StreamingPreviewFrame.tsx b/components/StreamingPreviewFrame.tsx
 new file mode 100644
-index 00000000..cf5accfa
+index 0000000..cf5accf
 --- /dev/null
 +++ b/components/StreamingPreviewFrame.tsx
 @@ -0,0 +1,84 @@
@@ -45753,7 +45804,7 @@ index 00000000..cf5accfa
 +  );
 +}
 diff --git a/components/TabBar.tsx b/components/TabBar.tsx
-index 0842a123..9789fa1b 100644
+index 0842a12..9789fa1 100644
 --- a/components/TabBar.tsx
 +++ b/components/TabBar.tsx
 @@ -12,7 +12,7 @@ export interface Tab {
@@ -45767,7 +45818,7 @@ index 0842a123..9789fa1b 100644
    initialDisplayMode?: FileViewerDisplayMode;
 diff --git a/components/TerminalSettingsSection.tsx b/components/TerminalSettingsSection.tsx
 new file mode 100644
-index 00000000..45c16f5e
+index 0000000..45c16f5
 --- /dev/null
 +++ b/components/TerminalSettingsSection.tsx
 @@ -0,0 +1,76 @@
@@ -45849,7 +45900,7 @@ index 00000000..45c16f5e
 +}
 diff --git a/components/UpdateReminder.tsx b/components/UpdateReminder.tsx
 new file mode 100644
-index 00000000..3eb2c209
+index 0000000..3eb2c20
 --- /dev/null
 +++ b/components/UpdateReminder.tsx
 @@ -0,0 +1,198 @@
@@ -46053,7 +46104,7 @@ index 00000000..3eb2c209
 +}
 diff --git a/components/artifact-panel-styles.test.mjs b/components/artifact-panel-styles.test.mjs
 new file mode 100644
-index 00000000..d5a667ac
+index 0000000..d5a667a
 --- /dev/null
 +++ b/components/artifact-panel-styles.test.mjs
 @@ -0,0 +1,28 @@
@@ -46087,7 +46138,7 @@ index 00000000..d5a667ac
 +});
 diff --git a/components/artifact-tabs.test.mjs b/components/artifact-tabs.test.mjs
 new file mode 100644
-index 00000000..2b8aedbf
+index 0000000..2b8aedb
 --- /dev/null
 +++ b/components/artifact-tabs.test.mjs
 @@ -0,0 +1,36 @@
@@ -46129,7 +46180,7 @@ index 00000000..2b8aedbf
 +});
 diff --git a/components/artifact-tabs.ts b/components/artifact-tabs.ts
 new file mode 100644
-index 00000000..92af1b55
+index 0000000..92af1b5
 --- /dev/null
 +++ b/components/artifact-tabs.ts
 @@ -0,0 +1,46 @@
@@ -46181,7 +46232,7 @@ index 00000000..92af1b55
 +}
 diff --git a/components/artifacts/ArtifactThumbnail.test.mjs b/components/artifacts/ArtifactThumbnail.test.mjs
 new file mode 100644
-index 00000000..8013b053
+index 0000000..8013b05
 --- /dev/null
 +++ b/components/artifacts/ArtifactThumbnail.test.mjs
 @@ -0,0 +1,21 @@
@@ -46208,7 +46259,7 @@ index 00000000..8013b053
 +});
 diff --git a/components/artifacts/ArtifactThumbnail.tsx b/components/artifacts/ArtifactThumbnail.tsx
 new file mode 100644
-index 00000000..b20922db
+index 0000000..b20922d
 --- /dev/null
 +++ b/components/artifacts/ArtifactThumbnail.tsx
 @@ -0,0 +1,345 @@
@@ -46559,7 +46610,7 @@ index 00000000..b20922db
 +}
 diff --git a/components/artifacts/ArtifactsSidebarRow.tsx b/components/artifacts/ArtifactsSidebarRow.tsx
 new file mode 100644
-index 00000000..223d0a88
+index 0000000..223d0a8
 --- /dev/null
 +++ b/components/artifacts/ArtifactsSidebarRow.tsx
 @@ -0,0 +1,30 @@
@@ -46595,7 +46646,7 @@ index 00000000..223d0a88
 +}
 diff --git a/components/artifacts/ArtifactsView.tsx b/components/artifacts/ArtifactsView.tsx
 new file mode 100644
-index 00000000..a6add265
+index 0000000..a6add26
 --- /dev/null
 +++ b/components/artifacts/ArtifactsView.tsx
 @@ -0,0 +1,608 @@
@@ -47209,7 +47260,7 @@ index 00000000..a6add265
 +}
 diff --git a/components/artifacts/FileOutputView.tsx b/components/artifacts/FileOutputView.tsx
 new file mode 100644
-index 00000000..024b99db
+index 0000000..024b99d
 --- /dev/null
 +++ b/components/artifacts/FileOutputView.tsx
 @@ -0,0 +1,205 @@
@@ -47420,7 +47471,7 @@ index 00000000..024b99db
 +}
 diff --git a/components/artifacts/artifacts-helpers.test.mjs b/components/artifacts/artifacts-helpers.test.mjs
 new file mode 100644
-index 00000000..1ff2f815
+index 0000000..1ff2f81
 --- /dev/null
 +++ b/components/artifacts/artifacts-helpers.test.mjs
 @@ -0,0 +1,104 @@
@@ -47530,7 +47581,7 @@ index 00000000..1ff2f815
 +});
 diff --git a/components/artifacts/artifacts-helpers.ts b/components/artifacts/artifacts-helpers.ts
 new file mode 100644
-index 00000000..f95efed8
+index 0000000..f95efed
 --- /dev/null
 +++ b/components/artifacts/artifacts-helpers.ts
 @@ -0,0 +1,152 @@
@@ -47688,7 +47739,7 @@ index 00000000..f95efed8
 +}
 diff --git a/components/dartbin/ComposerActions.tsx b/components/dartbin/ComposerActions.tsx
 new file mode 100644
-index 00000000..544cd579
+index 0000000..544cd57
 --- /dev/null
 +++ b/components/dartbin/ComposerActions.tsx
 @@ -0,0 +1,160 @@
@@ -47854,7 +47905,7 @@ index 00000000..544cd579
 +}
 diff --git a/components/dartbin/DartBinTitle.tsx b/components/dartbin/DartBinTitle.tsx
 new file mode 100644
-index 00000000..746e49e4
+index 0000000..746e49e
 --- /dev/null
 +++ b/components/dartbin/DartBinTitle.tsx
 @@ -0,0 +1,85 @@
@@ -47945,7 +47996,7 @@ index 00000000..746e49e4
 +}
 diff --git a/components/dartbin/MaterialIcon.tsx b/components/dartbin/MaterialIcon.tsx
 new file mode 100644
-index 00000000..082ef42b
+index 0000000..082ef42
 --- /dev/null
 +++ b/components/dartbin/MaterialIcon.tsx
 @@ -0,0 +1,29 @@
@@ -47980,7 +48031,7 @@ index 00000000..082ef42b
 +}
 diff --git a/components/dartbin/PiRuntimeSettings.tsx b/components/dartbin/PiRuntimeSettings.tsx
 new file mode 100644
-index 00000000..809b8ebd
+index 0000000..809b8eb
 --- /dev/null
 +++ b/components/dartbin/PiRuntimeSettings.tsx
 @@ -0,0 +1,140 @@
@@ -48126,7 +48177,7 @@ index 00000000..809b8ebd
 +}
 diff --git a/components/dartbin/ThemeEffectsSettings.tsx b/components/dartbin/ThemeEffectsSettings.tsx
 new file mode 100644
-index 00000000..e97219c5
+index 0000000..e97219c
 --- /dev/null
 +++ b/components/dartbin/ThemeEffectsSettings.tsx
 @@ -0,0 +1,62 @@
@@ -48194,7 +48245,7 @@ index 00000000..e97219c5
 +}
 diff --git a/components/dartbin/UpdateModal.tsx b/components/dartbin/UpdateModal.tsx
 new file mode 100644
-index 00000000..ecbcb653
+index 0000000..ecbcb65
 --- /dev/null
 +++ b/components/dartbin/UpdateModal.tsx
 @@ -0,0 +1,208 @@
@@ -48408,7 +48459,7 @@ index 00000000..ecbcb653
 +}
 diff --git a/components/dartbin/update-modal.css b/components/dartbin/update-modal.css
 new file mode 100644
-index 00000000..df60155b
+index 0000000..df60155
 --- /dev/null
 +++ b/components/dartbin/update-modal.css
 @@ -0,0 +1,172 @@
@@ -48586,7 +48637,7 @@ index 00000000..df60155b
 +}
 diff --git a/components/desktop/DesktopAppSection.tsx b/components/desktop/DesktopAppSection.tsx
 new file mode 100644
-index 00000000..877c5af6
+index 0000000..877c5af
 --- /dev/null
 +++ b/components/desktop/DesktopAppSection.tsx
 @@ -0,0 +1,156 @@
@@ -48748,7 +48799,7 @@ index 00000000..877c5af6
 +}
 diff --git a/components/desktop/WindowControls.tsx b/components/desktop/WindowControls.tsx
 new file mode 100644
-index 00000000..33a895ed
+index 0000000..33a895e
 --- /dev/null
 +++ b/components/desktop/WindowControls.tsx
 @@ -0,0 +1,85 @@
@@ -48839,7 +48890,7 @@ index 00000000..33a895ed
 +}
 diff --git a/components/desktop/desktop-chrome.test.mjs b/components/desktop/desktop-chrome.test.mjs
 new file mode 100644
-index 00000000..b5a87447
+index 0000000..b5a8744
 --- /dev/null
 +++ b/components/desktop/desktop-chrome.test.mjs
 @@ -0,0 +1,85 @@
@@ -48930,7 +48981,7 @@ index 00000000..b5a87447
 +});
 diff --git a/components/desktop/index.ts b/components/desktop/index.ts
 new file mode 100644
-index 00000000..d8db081b
+index 0000000..d8db081
 --- /dev/null
 +++ b/components/desktop/index.ts
 @@ -0,0 +1,15 @@
@@ -48951,7 +49002,7 @@ index 00000000..d8db081b
 +export { useReportDesktopReady } from "./useReportDesktopReady";
 diff --git a/components/desktop/useDesktopChrome.ts b/components/desktop/useDesktopChrome.ts
 new file mode 100644
-index 00000000..1049004f
+index 0000000..1049004
 --- /dev/null
 +++ b/components/desktop/useDesktopChrome.ts
 @@ -0,0 +1,53 @@
@@ -49010,7 +49061,7 @@ index 00000000..1049004f
 +}
 diff --git a/components/desktop/useReportDesktopReady.ts b/components/desktop/useReportDesktopReady.ts
 new file mode 100644
-index 00000000..5abbfd1a
+index 0000000..5abbfd1
 --- /dev/null
 +++ b/components/desktop/useReportDesktopReady.ts
 @@ -0,0 +1,16 @@
@@ -49032,7 +49083,7 @@ index 00000000..5abbfd1a
 +}
 diff --git a/components/desktop/useWindowDrag.test.mjs b/components/desktop/useWindowDrag.test.mjs
 new file mode 100644
-index 00000000..62c59035
+index 0000000..62c5903
 --- /dev/null
 +++ b/components/desktop/useWindowDrag.test.mjs
 @@ -0,0 +1,48 @@
@@ -49086,7 +49137,7 @@ index 00000000..62c59035
 +});
 diff --git a/components/desktop/useWindowDrag.ts b/components/desktop/useWindowDrag.ts
 new file mode 100644
-index 00000000..78878a6d
+index 0000000..78878a6
 --- /dev/null
 +++ b/components/desktop/useWindowDrag.ts
 @@ -0,0 +1,57 @@
@@ -49149,7 +49200,7 @@ index 00000000..78878a6d
 +}
 diff --git a/components/scheduled/ScheduledRunHistory.tsx b/components/scheduled/ScheduledRunHistory.tsx
 new file mode 100644
-index 00000000..59e72334
+index 0000000..59e7233
 --- /dev/null
 +++ b/components/scheduled/ScheduledRunHistory.tsx
 @@ -0,0 +1,93 @@
@@ -49248,7 +49299,7 @@ index 00000000..59e72334
 +}
 diff --git a/components/scheduled/ScheduledSidebarRow.tsx b/components/scheduled/ScheduledSidebarRow.tsx
 new file mode 100644
-index 00000000..df64390c
+index 0000000..df64390
 --- /dev/null
 +++ b/components/scheduled/ScheduledSidebarRow.tsx
 @@ -0,0 +1,40 @@
@@ -49294,7 +49345,7 @@ index 00000000..df64390c
 +}
 diff --git a/components/scheduled/ScheduledTaskEditor.tsx b/components/scheduled/ScheduledTaskEditor.tsx
 new file mode 100644
-index 00000000..ba0479b8
+index 0000000..ba0479b
 --- /dev/null
 +++ b/components/scheduled/ScheduledTaskEditor.tsx
 @@ -0,0 +1,422 @@
@@ -49722,7 +49773,7 @@ index 00000000..ba0479b8
 +}
 diff --git a/components/scheduled/ScheduledView.test.mjs b/components/scheduled/ScheduledView.test.mjs
 new file mode 100644
-index 00000000..ea9f7968
+index 0000000..ea9f796
 --- /dev/null
 +++ b/components/scheduled/ScheduledView.test.mjs
 @@ -0,0 +1,16 @@
@@ -49744,7 +49795,7 @@ index 00000000..ea9f7968
 +});
 diff --git a/components/scheduled/ScheduledView.tsx b/components/scheduled/ScheduledView.tsx
 new file mode 100644
-index 00000000..32b78743
+index 0000000..32b7874
 --- /dev/null
 +++ b/components/scheduled/ScheduledView.tsx
 @@ -0,0 +1,287 @@
@@ -50037,7 +50088,7 @@ index 00000000..32b78743
 +}
 diff --git a/components/scheduled/scheduled-helpers.test.mjs b/components/scheduled/scheduled-helpers.test.mjs
 new file mode 100644
-index 00000000..35d2ae91
+index 0000000..35d2ae9
 --- /dev/null
 +++ b/components/scheduled/scheduled-helpers.test.mjs
 @@ -0,0 +1,70 @@
@@ -50113,7 +50164,7 @@ index 00000000..35d2ae91
 +});
 diff --git a/components/scheduled/scheduled-helpers.ts b/components/scheduled/scheduled-helpers.ts
 new file mode 100644
-index 00000000..9bba7d6b
+index 0000000..9bba7d6
 --- /dev/null
 +++ b/components/scheduled/scheduled-helpers.ts
 @@ -0,0 +1,91 @@
@@ -50210,7 +50261,7 @@ index 00000000..9bba7d6b
 +}
 diff --git a/components/tasks/TaskCalendar.tsx b/components/tasks/TaskCalendar.tsx
 new file mode 100644
-index 00000000..30f5ac39
+index 0000000..30f5ac3
 --- /dev/null
 +++ b/components/tasks/TaskCalendar.tsx
 @@ -0,0 +1,598 @@
@@ -50814,7 +50865,7 @@ index 00000000..30f5ac39
 +}
 diff --git a/components/tasks/TasksSidebarRow.tsx b/components/tasks/TasksSidebarRow.tsx
 new file mode 100644
-index 00000000..76c94849
+index 0000000..76c9484
 --- /dev/null
 +++ b/components/tasks/TasksSidebarRow.tsx
 @@ -0,0 +1,33 @@
@@ -50853,7 +50904,7 @@ index 00000000..76c94849
 +}
 diff --git a/components/tasks/TasksView.tsx b/components/tasks/TasksView.tsx
 new file mode 100644
-index 00000000..67ceeaea
+index 0000000..67ceeae
 --- /dev/null
 +++ b/components/tasks/TasksView.tsx
 @@ -0,0 +1,174 @@
@@ -51033,7 +51084,7 @@ index 00000000..67ceeaea
 +}
 diff --git a/components/tasks/calendar-helpers.test.mjs b/components/tasks/calendar-helpers.test.mjs
 new file mode 100644
-index 00000000..b7e396f6
+index 0000000..b7e396f
 --- /dev/null
 +++ b/components/tasks/calendar-helpers.test.mjs
 @@ -0,0 +1,148 @@
@@ -51187,7 +51238,7 @@ index 00000000..b7e396f6
 +});
 diff --git a/components/tasks/calendar-helpers.ts b/components/tasks/calendar-helpers.ts
 new file mode 100644
-index 00000000..0ffb38ae
+index 0000000..0ffb38a
 --- /dev/null
 +++ b/components/tasks/calendar-helpers.ts
 @@ -0,0 +1,239 @@
@@ -51432,7 +51483,7 @@ index 00000000..0ffb38ae
 +}
 diff --git a/components/tasks/tasks-helpers.test.mjs b/components/tasks/tasks-helpers.test.mjs
 new file mode 100644
-index 00000000..ef36ae0e
+index 0000000..ef36ae0
 --- /dev/null
 +++ b/components/tasks/tasks-helpers.test.mjs
 @@ -0,0 +1,83 @@
@@ -51521,7 +51572,7 @@ index 00000000..ef36ae0e
 +});
 diff --git a/components/tasks/tasks-helpers.ts b/components/tasks/tasks-helpers.ts
 new file mode 100644
-index 00000000..9be5787f
+index 0000000..9be5787
 --- /dev/null
 +++ b/components/tasks/tasks-helpers.ts
 @@ -0,0 +1,106 @@
@@ -51633,7 +51684,7 @@ index 00000000..9be5787f
 +}
 diff --git a/docs/agents/dartbin-layers.md b/docs/agents/dartbin-layers.md
 new file mode 100644
-index 00000000..a227119c
+index 0000000..a227119
 --- /dev/null
 +++ b/docs/agents/dartbin-layers.md
 @@ -0,0 +1,53 @@
@@ -51691,7 +51742,7 @@ index 00000000..a227119c
 +- Our main tree: everything outside the patch is ours (`components/dartbin/`,
 +  `app/dartbin-theme.css`, the Tauri shell).
 diff --git a/hooks/useAgentSession.ts b/hooks/useAgentSession.ts
-index 6c969ef6..acd90249 100644
+index 6c969ef..acd9024 100644
 --- a/hooks/useAgentSession.ts
 +++ b/hooks/useAgentSession.ts
 @@ -228,6 +228,10 @@ export interface UseAgentSessionOptions {
@@ -51840,7 +51891,7 @@ index 6c969ef6..acd90249 100644
      // Subscriptions
 diff --git a/hooks/useArtifactPublisher.ts b/hooks/useArtifactPublisher.ts
 new file mode 100644
-index 00000000..42cb7cab
+index 0000000..42cb7ca
 --- /dev/null
 +++ b/hooks/useArtifactPublisher.ts
 @@ -0,0 +1,65 @@
@@ -51911,7 +51962,7 @@ index 00000000..42cb7cab
 +}
 diff --git a/hooks/useChatAccess.ts b/hooks/useChatAccess.ts
 new file mode 100644
-index 00000000..5982ca5f
+index 0000000..5982ca5
 --- /dev/null
 +++ b/hooks/useChatAccess.ts
 @@ -0,0 +1,99 @@
@@ -52016,7 +52067,7 @@ index 00000000..5982ca5f
 +}
 diff --git a/hooks/useDartBinChatWorkspace.ts b/hooks/useDartBinChatWorkspace.ts
 new file mode 100644
-index 00000000..66a3c872
+index 0000000..66a3c87
 --- /dev/null
 +++ b/hooks/useDartBinChatWorkspace.ts
 @@ -0,0 +1,73 @@
@@ -52095,7 +52146,7 @@ index 00000000..66a3c872
 +}
 diff --git a/hooks/useDesktopWorkspaceTabs.ts b/hooks/useDesktopWorkspaceTabs.ts
 new file mode 100644
-index 00000000..a851bb78
+index 0000000..a851bb7
 --- /dev/null
 +++ b/hooks/useDesktopWorkspaceTabs.ts
 @@ -0,0 +1,103 @@
@@ -52204,7 +52255,7 @@ index 00000000..a851bb78
 +}
 diff --git a/hooks/useFileContextMenu.ts b/hooks/useFileContextMenu.ts
 new file mode 100644
-index 00000000..7a2bd445
+index 0000000..7a2bd44
 --- /dev/null
 +++ b/hooks/useFileContextMenu.ts
 @@ -0,0 +1,143 @@
@@ -52353,7 +52404,7 @@ index 00000000..7a2bd445
 +}
 diff --git a/hooks/useHtmlPreviewFrame.ts b/hooks/useHtmlPreviewFrame.ts
 new file mode 100644
-index 00000000..7ac747e6
+index 0000000..7ac747e
 --- /dev/null
 +++ b/hooks/useHtmlPreviewFrame.ts
 @@ -0,0 +1,215 @@
@@ -52574,7 +52625,7 @@ index 00000000..7ac747e6
 +}
 diff --git a/hooks/useMenuNavigation.ts b/hooks/useMenuNavigation.ts
 new file mode 100644
-index 00000000..9e9a9aab
+index 0000000..9e9a9aa
 --- /dev/null
 +++ b/hooks/useMenuNavigation.ts
 @@ -0,0 +1,71 @@
@@ -52651,7 +52702,7 @@ index 00000000..9e9a9aab
 +}
 diff --git a/hooks/useNativeAppMenu.ts b/hooks/useNativeAppMenu.ts
 new file mode 100644
-index 00000000..b147c9c0
+index 0000000..b147c9c
 --- /dev/null
 +++ b/hooks/useNativeAppMenu.ts
 @@ -0,0 +1,34 @@
@@ -52691,7 +52742,7 @@ index 00000000..b147c9c0
 +}
 diff --git a/hooks/useNativeContextMenu.ts b/hooks/useNativeContextMenu.ts
 new file mode 100644
-index 00000000..7d9bcb9a
+index 0000000..7d9bcb9
 --- /dev/null
 +++ b/hooks/useNativeContextMenu.ts
 @@ -0,0 +1,59 @@
@@ -52756,7 +52807,7 @@ index 00000000..7d9bcb9a
 +}
 diff --git a/hooks/useScheduledTasks.ts b/hooks/useScheduledTasks.ts
 new file mode 100644
-index 00000000..607f1ef9
+index 0000000..607f1ef
 --- /dev/null
 +++ b/hooks/useScheduledTasks.ts
 @@ -0,0 +1,160 @@
@@ -52921,7 +52972,7 @@ index 00000000..607f1ef9
 +  };
 +}
 diff --git a/instrumentation-node.ts b/instrumentation-node.ts
-index 43d6baa8..f51c81b3 100644
+index 43d6baa..f51c81b 100644
 --- a/instrumentation-node.ts
 +++ b/instrumentation-node.ts
 @@ -2,8 +2,11 @@ import { configureHttpDispatcherFromSettings } from "@/lib/http-dispatcher";
@@ -52974,7 +53025,7 @@ index 43d6baa8..f51c81b3 100644
    // for every connection to end, without a timeout. SSE streams only end when
    // the client disconnects, so close them here or the process never exits.
 diff --git a/instrumentation.ts b/instrumentation.ts
-index b2c2ba4a..fcaa31c1 100644
+index b2c2ba4..fcaa31c 100644
 --- a/instrumentation.ts
 +++ b/instrumentation.ts
 @@ -6,6 +6,6 @@ export async function register(): Promise<void> {
@@ -52986,7 +53037,7 @@ index b2c2ba4a..fcaa31c1 100644
    }
  }
 diff --git a/lib/agent-session-wrapper.ts b/lib/agent-session-wrapper.ts
-index b8335859..98d71cc3 100644
+index b833585..98d71cc 100644
 --- a/lib/agent-session-wrapper.ts
 +++ b/lib/agent-session-wrapper.ts
 @@ -32,7 +32,7 @@ import { getProjectTrustStatus } from "./project-trust";
@@ -53048,7 +53099,7 @@ index b8335859..98d71cc3 100644
     * What the debug panel shows of this wrapper: its fields and the SDK's plain getters, as
     * counts, flags and times. Never send(): that moves the idle timer, waits for extensions and
 diff --git a/lib/api-types.ts b/lib/api-types.ts
-index a0730c26..242097e6 100644
+index a0730c2..242097e 100644
 --- a/lib/api-types.ts
 +++ b/lib/api-types.ts
 @@ -2,6 +2,13 @@ import type { McpExposure, ResourceDiagnostic } from "@earendil-works/pi-coding-
@@ -53067,7 +53118,7 @@ index a0730c26..242097e6 100644
  }
 diff --git a/lib/app-prefs.ts b/lib/app-prefs.ts
 new file mode 100644
-index 00000000..925ec2e4
+index 0000000..925ec2e
 --- /dev/null
 +++ b/lib/app-prefs.ts
 @@ -0,0 +1,119 @@
@@ -53192,7 +53243,7 @@ index 00000000..925ec2e4
 +}
 diff --git a/lib/app-update-summary.ts b/lib/app-update-summary.ts
 new file mode 100644
-index 00000000..6b442126
+index 0000000..6b44212
 --- /dev/null
 +++ b/lib/app-update-summary.ts
 @@ -0,0 +1,39 @@
@@ -53237,7 +53288,7 @@ index 00000000..6b442126
 +}
 diff --git a/lib/app-update-types.ts b/lib/app-update-types.ts
 new file mode 100644
-index 00000000..431c1874
+index 0000000..431c187
 --- /dev/null
 +++ b/lib/app-update-types.ts
 @@ -0,0 +1,53 @@
@@ -53296,7 +53347,7 @@ index 00000000..431c1874
 +}
 diff --git a/lib/app-updates.ts b/lib/app-updates.ts
 new file mode 100644
-index 00000000..e60f54ad
+index 0000000..e60f54a
 --- /dev/null
 +++ b/lib/app-updates.ts
 @@ -0,0 +1,234 @@
@@ -53536,7 +53587,7 @@ index 00000000..e60f54ad
 +}
 diff --git a/lib/artifact-favorites.ts b/lib/artifact-favorites.ts
 new file mode 100644
-index 00000000..4fe374ff
+index 0000000..4fe374f
 --- /dev/null
 +++ b/lib/artifact-favorites.ts
 @@ -0,0 +1,43 @@
@@ -53585,7 +53636,7 @@ index 00000000..4fe374ff
 +}
 diff --git a/lib/artifact-file-roles.ts b/lib/artifact-file-roles.ts
 new file mode 100644
-index 00000000..6ada994c
+index 0000000..6ada994
 --- /dev/null
 +++ b/lib/artifact-file-roles.ts
 @@ -0,0 +1,43 @@
@@ -53634,7 +53685,7 @@ index 00000000..6ada994c
 +}
 diff --git a/lib/artifact-guide-extension.test.mjs b/lib/artifact-guide-extension.test.mjs
 new file mode 100644
-index 00000000..b9254771
+index 0000000..b925477
 --- /dev/null
 +++ b/lib/artifact-guide-extension.test.mjs
 @@ -0,0 +1,54 @@
@@ -53694,7 +53745,7 @@ index 00000000..b9254771
 +});
 diff --git a/lib/artifact-guide-extension.ts b/lib/artifact-guide-extension.ts
 new file mode 100644
-index 00000000..b3eb531e
+index 0000000..b3eb531
 --- /dev/null
 +++ b/lib/artifact-guide-extension.ts
 @@ -0,0 +1,50 @@
@@ -53750,7 +53801,7 @@ index 00000000..b3eb531e
 +}
 diff --git a/lib/artifact-index.test.mjs b/lib/artifact-index.test.mjs
 new file mode 100644
-index 00000000..cb7e7896
+index 0000000..cb7e789
 --- /dev/null
 +++ b/lib/artifact-index.test.mjs
 @@ -0,0 +1,399 @@
@@ -54155,7 +54206,7 @@ index 00000000..cb7e7896
 +});
 diff --git a/lib/artifact-index.ts b/lib/artifact-index.ts
 new file mode 100644
-index 00000000..0d2eb124
+index 0000000..0d2eb12
 --- /dev/null
 +++ b/lib/artifact-index.ts
 @@ -0,0 +1,904 @@
@@ -55065,7 +55116,7 @@ index 00000000..0d2eb124
 +}
 diff --git a/lib/artifact-settings.test.mjs b/lib/artifact-settings.test.mjs
 new file mode 100644
-index 00000000..2bc7d1e0
+index 0000000..2bc7d1e
 --- /dev/null
 +++ b/lib/artifact-settings.test.mjs
 @@ -0,0 +1,29 @@
@@ -55100,7 +55151,7 @@ index 00000000..2bc7d1e0
 +});
 diff --git a/lib/artifact-settings.ts b/lib/artifact-settings.ts
 new file mode 100644
-index 00000000..8838d613
+index 0000000..8838d61
 --- /dev/null
 +++ b/lib/artifact-settings.ts
 @@ -0,0 +1,49 @@
@@ -55155,7 +55206,7 @@ index 00000000..8838d613
 +}
 diff --git a/lib/artifact-store.test.mjs b/lib/artifact-store.test.mjs
 new file mode 100644
-index 00000000..f879362f
+index 0000000..f879362
 --- /dev/null
 +++ b/lib/artifact-store.test.mjs
 @@ -0,0 +1,124 @@
@@ -55285,7 +55336,7 @@ index 00000000..f879362f
 +});
 diff --git a/lib/artifact-store.ts b/lib/artifact-store.ts
 new file mode 100644
-index 00000000..40bbaf37
+index 0000000..40bbaf3
 --- /dev/null
 +++ b/lib/artifact-store.ts
 @@ -0,0 +1,227 @@
@@ -55518,7 +55569,7 @@ index 00000000..40bbaf37
 +}
 diff --git a/lib/artifacts.test.mjs b/lib/artifacts.test.mjs
 new file mode 100644
-index 00000000..444ded0b
+index 0000000..444ded0
 --- /dev/null
 +++ b/lib/artifacts.test.mjs
 @@ -0,0 +1,198 @@
@@ -55722,7 +55773,7 @@ index 00000000..444ded0b
 +});
 diff --git a/lib/artifacts.ts b/lib/artifacts.ts
 new file mode 100644
-index 00000000..aa41ae15
+index 0000000..aa41ae1
 --- /dev/null
 +++ b/lib/artifacts.ts
 @@ -0,0 +1,341 @@
@@ -56069,7 +56120,7 @@ index 00000000..aa41ae15
 +}
 diff --git a/lib/branding.ts b/lib/branding.ts
 new file mode 100644
-index 00000000..865e6c04
+index 0000000..865e6c0
 --- /dev/null
 +++ b/lib/branding.ts
 @@ -0,0 +1,17 @@
@@ -56092,7 +56143,7 @@ index 00000000..865e6c04
 +export const APP_VERSION_DISPLAY = APP_VERSION;
 diff --git a/lib/calendar-types.ts b/lib/calendar-types.ts
 new file mode 100644
-index 00000000..b94e26ec
+index 0000000..b94e26e
 --- /dev/null
 +++ b/lib/calendar-types.ts
 @@ -0,0 +1,50 @@
@@ -56148,7 +56199,7 @@ index 00000000..b94e26ec
 +}
 diff --git a/lib/chart-spec.ts b/lib/chart-spec.ts
 new file mode 100644
-index 00000000..a68d9c4e
+index 0000000..a68d9c4
 --- /dev/null
 +++ b/lib/chart-spec.ts
 @@ -0,0 +1,237 @@
@@ -56391,7 +56442,7 @@ index 00000000..a68d9c4e
 +}
 diff --git a/lib/chart-tooltip.ts b/lib/chart-tooltip.ts
 new file mode 100644
-index 00000000..0e874f2e
+index 0000000..0e874f2
 --- /dev/null
 +++ b/lib/chart-tooltip.ts
 @@ -0,0 +1,119 @@
@@ -56516,7 +56567,7 @@ index 00000000..0e874f2e
 +}
 diff --git a/lib/chat-attachments.ts b/lib/chat-attachments.ts
 new file mode 100644
-index 00000000..47b605ec
+index 0000000..47b605e
 --- /dev/null
 +++ b/lib/chat-attachments.ts
 @@ -0,0 +1,288 @@
@@ -56810,7 +56861,7 @@ index 00000000..47b605ec
 +}
 diff --git a/lib/chat-downloads-tool.ts b/lib/chat-downloads-tool.ts
 new file mode 100644
-index 00000000..37c8cc35
+index 0000000..37c8cc3
 --- /dev/null
 +++ b/lib/chat-downloads-tool.ts
 @@ -0,0 +1,68 @@
@@ -56884,7 +56935,7 @@ index 00000000..37c8cc35
 +}
 diff --git a/lib/chat-file-access.ts b/lib/chat-file-access.ts
 new file mode 100644
-index 00000000..2900877d
+index 0000000..2900877
 --- /dev/null
 +++ b/lib/chat-file-access.ts
 @@ -0,0 +1,243 @@
@@ -57133,7 +57184,7 @@ index 00000000..2900877d
 +}
 diff --git a/lib/chat-settings-shared.ts b/lib/chat-settings-shared.ts
 new file mode 100644
-index 00000000..3b6475e4
+index 0000000..3b6475e
 --- /dev/null
 +++ b/lib/chat-settings-shared.ts
 @@ -0,0 +1,26 @@
@@ -57165,7 +57216,7 @@ index 00000000..3b6475e4
 +export const EMPTY_CHAT_SETTINGS: ChatSettings = { model: null, thinkingLevel: null, instructions: "", allowedTools: [] };
 diff --git a/lib/chat-settings.ts b/lib/chat-settings.ts
 new file mode 100644
-index 00000000..d70c76aa
+index 0000000..d70c76a
 --- /dev/null
 +++ b/lib/chat-settings.ts
 @@ -0,0 +1,146 @@
@@ -57317,7 +57368,7 @@ index 00000000..d70c76aa
 +}
 diff --git a/lib/chat-shell-block.ts b/lib/chat-shell-block.ts
 new file mode 100644
-index 00000000..3d72e6a4
+index 0000000..3d72e6a
 --- /dev/null
 +++ b/lib/chat-shell-block.ts
 @@ -0,0 +1,31 @@
@@ -57354,7 +57405,7 @@ index 00000000..3d72e6a4
 +}
 diff --git a/lib/chat-unlock.ts b/lib/chat-unlock.ts
 new file mode 100644
-index 00000000..550ce3ae
+index 0000000..550ce3a
 --- /dev/null
 +++ b/lib/chat-unlock.ts
 @@ -0,0 +1,28 @@
@@ -57388,7 +57439,7 @@ index 00000000..550ce3ae
 +}
 diff --git a/lib/chat-workspace-policy.ts b/lib/chat-workspace-policy.ts
 new file mode 100644
-index 00000000..8b123104
+index 0000000..8b12310
 --- /dev/null
 +++ b/lib/chat-workspace-policy.ts
 @@ -0,0 +1,432 @@
@@ -57826,7 +57877,7 @@ index 00000000..8b123104
 +}
 diff --git a/lib/chat-workspace.test.mjs b/lib/chat-workspace.test.mjs
 new file mode 100644
-index 00000000..dd7f7412
+index 0000000..dd7f741
 --- /dev/null
 +++ b/lib/chat-workspace.test.mjs
 @@ -0,0 +1,111 @@
@@ -57943,7 +57994,7 @@ index 00000000..dd7f7412
 +});
 diff --git a/lib/chat-workspace.ts b/lib/chat-workspace.ts
 new file mode 100644
-index 00000000..5e089fab
+index 0000000..5e089fa
 --- /dev/null
 +++ b/lib/chat-workspace.ts
 @@ -0,0 +1,113 @@
@@ -58062,7 +58113,7 @@ index 00000000..5e089fab
 +}
 diff --git a/lib/conversation-find.ts b/lib/conversation-find.ts
 new file mode 100644
-index 00000000..72cc1f93
+index 0000000..72cc1f9
 --- /dev/null
 +++ b/lib/conversation-find.ts
 @@ -0,0 +1,58 @@
@@ -58126,7 +58177,7 @@ index 00000000..72cc1f93
 +}
 diff --git a/lib/dartbin/app-updater.test.mjs b/lib/dartbin/app-updater.test.mjs
 new file mode 100644
-index 00000000..a95e6569
+index 0000000..a95e656
 --- /dev/null
 +++ b/lib/dartbin/app-updater.test.mjs
 @@ -0,0 +1,209 @@
@@ -58341,7 +58392,7 @@ index 00000000..a95e6569
 +});
 diff --git a/lib/dartbin/app-updater.ts b/lib/dartbin/app-updater.ts
 new file mode 100644
-index 00000000..b632e25b
+index 0000000..b632e25
 --- /dev/null
 +++ b/lib/dartbin/app-updater.ts
 @@ -0,0 +1,401 @@
@@ -58748,7 +58799,7 @@ index 00000000..b632e25b
 +}
 diff --git a/lib/dartbin/chat-session.test.mjs b/lib/dartbin/chat-session.test.mjs
 new file mode 100644
-index 00000000..cec7ba4a
+index 0000000..cec7ba4
 --- /dev/null
 +++ b/lib/dartbin/chat-session.test.mjs
 @@ -0,0 +1,70 @@
@@ -58824,7 +58875,7 @@ index 00000000..cec7ba4a
 +});
 diff --git a/lib/dartbin/chat-session.ts b/lib/dartbin/chat-session.ts
 new file mode 100644
-index 00000000..297e4414
+index 0000000..297e441
 --- /dev/null
 +++ b/lib/dartbin/chat-session.ts
 @@ -0,0 +1,144 @@
@@ -58974,7 +59025,7 @@ index 00000000..297e4414
 +}
 diff --git a/lib/dartbin/fork-locale.ts b/lib/dartbin/fork-locale.ts
 new file mode 100644
-index 00000000..c8c2be75
+index 0000000..c8c2be7
 --- /dev/null
 +++ b/lib/dartbin/fork-locale.ts
 @@ -0,0 +1,1917 @@
@@ -60897,7 +60948,7 @@ index 00000000..c8c2be75
 +export type ForkMessageKey = keyof typeof forkLocaleMessages.en;
 diff --git a/lib/dartbin/request-body.ts b/lib/dartbin/request-body.ts
 new file mode 100644
-index 00000000..4aa3fd38
+index 0000000..4aa3fd3
 --- /dev/null
 +++ b/lib/dartbin/request-body.ts
 @@ -0,0 +1,20 @@
@@ -60923,7 +60974,7 @@ index 00000000..4aa3fd38
 +}
 diff --git a/lib/dartbin/startup-model-refresh.ts b/lib/dartbin/startup-model-refresh.ts
 new file mode 100644
-index 00000000..e6fc4585
+index 0000000..e6fc458
 --- /dev/null
 +++ b/lib/dartbin/startup-model-refresh.ts
 @@ -0,0 +1,26 @@
@@ -60955,7 +61006,7 @@ index 00000000..e6fc4585
 +}
 diff --git a/lib/dartbin/theme-effects.ts b/lib/dartbin/theme-effects.ts
 new file mode 100644
-index 00000000..fe052ece
+index 0000000..fe052ec
 --- /dev/null
 +++ b/lib/dartbin/theme-effects.ts
 @@ -0,0 +1,100 @@
@@ -61061,7 +61112,7 @@ index 00000000..fe052ece
 +}
 diff --git a/lib/dartbin/use-app-updater.ts b/lib/dartbin/use-app-updater.ts
 new file mode 100644
-index 00000000..1bbbbbd5
+index 0000000..1bbbbbd
 --- /dev/null
 +++ b/lib/dartbin/use-app-updater.ts
 @@ -0,0 +1,59 @@
@@ -61126,7 +61177,7 @@ index 00000000..1bbbbbd5
 +}
 diff --git a/lib/desktop-api-auth.ts b/lib/desktop-api-auth.ts
 new file mode 100644
-index 00000000..3a352d53
+index 0000000..3a352d5
 --- /dev/null
 +++ b/lib/desktop-api-auth.ts
 @@ -0,0 +1,50 @@
@@ -61182,7 +61233,7 @@ index 00000000..3a352d53
 +}
 diff --git a/lib/desktop-api.ts b/lib/desktop-api.ts
 new file mode 100644
-index 00000000..bf4cc9be
+index 0000000..bf4cc9b
 --- /dev/null
 +++ b/lib/desktop-api.ts
 @@ -0,0 +1,5 @@
@@ -61193,7 +61244,7 @@ index 00000000..bf4cc9be
 +export const MAX_DESKTOP_SAVE_BYTES = 100 * 1024 * 1024;
 diff --git a/lib/desktop-connection.ts b/lib/desktop-connection.ts
 new file mode 100644
-index 00000000..168a2948
+index 0000000..168a294
 --- /dev/null
 +++ b/lib/desktop-connection.ts
 @@ -0,0 +1,136 @@
@@ -61335,7 +61386,7 @@ index 00000000..168a2948
 +}
 diff --git a/lib/desktop-menu-model.ts b/lib/desktop-menu-model.ts
 new file mode 100644
-index 00000000..46db9b2b
+index 0000000..46db9b2
 --- /dev/null
 +++ b/lib/desktop-menu-model.ts
 @@ -0,0 +1,84 @@
@@ -61425,7 +61476,7 @@ index 00000000..46db9b2b
 +}
 diff --git a/lib/desktop-menu.ts b/lib/desktop-menu.ts
 new file mode 100644
-index 00000000..a18eec10
+index 0000000..a18eec1
 --- /dev/null
 +++ b/lib/desktop-menu.ts
 @@ -0,0 +1,73 @@
@@ -61504,7 +61555,7 @@ index 00000000..a18eec10
 +}
 diff --git a/lib/desktop-native.ts b/lib/desktop-native.ts
 new file mode 100644
-index 00000000..da651703
+index 0000000..da65170
 --- /dev/null
 +++ b/lib/desktop-native.ts
 @@ -0,0 +1,485 @@
@@ -61995,7 +62046,7 @@ index 00000000..da651703
 +export { isTauriDesktop };
 diff --git a/lib/desktop-notify.ts b/lib/desktop-notify.ts
 new file mode 100644
-index 00000000..ec7f732b
+index 0000000..ec7f732
 --- /dev/null
 +++ b/lib/desktop-notify.ts
 @@ -0,0 +1,43 @@
@@ -62044,7 +62095,7 @@ index 00000000..ec7f732b
 +}
 diff --git a/lib/desktop-updater.ts b/lib/desktop-updater.ts
 new file mode 100644
-index 00000000..34de29d5
+index 0000000..34de29d
 --- /dev/null
 +++ b/lib/desktop-updater.ts
 @@ -0,0 +1,85 @@
@@ -62135,7 +62186,7 @@ index 00000000..34de29d5
 +}
 diff --git a/lib/desktop-window.ts b/lib/desktop-window.ts
 new file mode 100644
-index 00000000..8b14b297
+index 0000000..8b14b29
 --- /dev/null
 +++ b/lib/desktop-window.ts
 @@ -0,0 +1,38 @@
@@ -62179,7 +62230,7 @@ index 00000000..8b14b297
 +export { selectDirectoryNative } from "@/lib/desktop-native";
 diff --git a/lib/dom-menu-store.ts b/lib/dom-menu-store.ts
 new file mode 100644
-index 00000000..72158755
+index 0000000..7215875
 --- /dev/null
 +++ b/lib/dom-menu-store.ts
 @@ -0,0 +1,62 @@
@@ -62246,7 +62297,7 @@ index 00000000..72158755
 +  return () => { listeners.delete(listener); };
 +}
 diff --git a/lib/favicon-badge.ts b/lib/favicon-badge.ts
-index 22baa790..09bd286b 100644
+index 22baa79..09bd286 100644
 --- a/lib/favicon-badge.ts
 +++ b/lib/favicon-badge.ts
 @@ -13,7 +13,7 @@ export interface FaviconBadge {
@@ -62260,7 +62311,7 @@ index 22baa790..09bd286b 100644
  export const FAVICON_BADGE_COLORS = {
 diff --git a/lib/file-context-menu.ts b/lib/file-context-menu.ts
 new file mode 100644
-index 00000000..0ace584f
+index 0000000..0ace584
 --- /dev/null
 +++ b/lib/file-context-menu.ts
 @@ -0,0 +1,131 @@
@@ -62397,7 +62448,7 @@ index 00000000..0ace584f
 +}
 diff --git a/lib/file-output-role.ts b/lib/file-output-role.ts
 new file mode 100644
-index 00000000..0b90f8ed
+index 0000000..0b90f8e
 --- /dev/null
 +++ b/lib/file-output-role.ts
 @@ -0,0 +1,156 @@
@@ -62559,7 +62610,7 @@ index 00000000..0b90f8ed
 +}
 diff --git a/lib/html-preview-stream.test.mjs b/lib/html-preview-stream.test.mjs
 new file mode 100644
-index 00000000..a98b7747
+index 0000000..a98b774
 --- /dev/null
 +++ b/lib/html-preview-stream.test.mjs
 @@ -0,0 +1,66 @@
@@ -62631,7 +62682,7 @@ index 00000000..a98b7747
 +});
 diff --git a/lib/html-preview-stream.ts b/lib/html-preview-stream.ts
 new file mode 100644
-index 00000000..b5f22f21
+index 0000000..b5f22f2
 --- /dev/null
 +++ b/lib/html-preview-stream.ts
 @@ -0,0 +1,192 @@
@@ -62829,7 +62880,7 @@ index 00000000..b5f22f21
 +}
 diff --git a/lib/html-preview.test.mjs b/lib/html-preview.test.mjs
 new file mode 100644
-index 00000000..319654eb
+index 0000000..319654e
 --- /dev/null
 +++ b/lib/html-preview.test.mjs
 @@ -0,0 +1,339 @@
@@ -63174,7 +63225,7 @@ index 00000000..319654eb
 +});
 diff --git a/lib/html-preview.ts b/lib/html-preview.ts
 new file mode 100644
-index 00000000..e0011dd2
+index 0000000..e0011dd
 --- /dev/null
 +++ b/lib/html-preview.ts
 @@ -0,0 +1,416 @@
@@ -63595,7 +63646,7 @@ index 00000000..e0011dd2
 +</script></body></html>`;
 +}
 diff --git a/lib/i18n/messages/en.ts b/lib/i18n/messages/en.ts
-index 61be9253..fda75a01 100644
+index 61be925..fda75a0 100644
 --- a/lib/i18n/messages/en.ts
 +++ b/lib/i18n/messages/en.ts
 @@ -118,8 +118,8 @@ export const enMessages = {
@@ -64076,7 +64127,7 @@ index 61be9253..fda75a01 100644
    "mcp.importNote.literal-secret": "{field} holds a secret as plain text, so the server can be saved only in the global mcp.json.",
    "mcp.importNote.cli-option-ignored": "The {cli} option {option} has no pi equivalent and was ignored.",
 diff --git a/lib/i18n/messages/ko.ts b/lib/i18n/messages/ko.ts
-index 8f7251dd..e5d9252e 100644
+index 8f7251d..e5d9252 100644
 --- a/lib/i18n/messages/ko.ts
 +++ b/lib/i18n/messages/ko.ts
 @@ -118,8 +118,8 @@ export const koLocale: LocalePlugin = {
@@ -64180,7 +64231,7 @@ index 8f7251dd..e5d9252e 100644
      "mcp.signIn.paste.label": "승인 후 이동한 브라우저 주소",
      "mcp.signIn.paste.placeholder": "http://127.0.0.1:…/callback?code=…",
 diff --git a/lib/i18n/messages/zh-CN.ts b/lib/i18n/messages/zh-CN.ts
-index a845f485..f956a729 100644
+index a845f48..f956a72 100644
 --- a/lib/i18n/messages/zh-CN.ts
 +++ b/lib/i18n/messages/zh-CN.ts
 @@ -118,8 +118,8 @@ export const zhCNLocale: LocalePlugin = {
@@ -64661,7 +64712,7 @@ index a845f485..f956a729 100644
      "mcp.importNote.literal-secret": "{field} 以明文保存了一个机密，因此该服务器只能保存在全局 mcp.json 中。",
      "mcp.importNote.cli-option-ignored": "{cli} 的选项 {option} 在 pi 中没有对应项，已忽略。",
 diff --git a/lib/i18n/messages/zh-TW.ts b/lib/i18n/messages/zh-TW.ts
-index 92512e09..7f4384a7 100644
+index 92512e0..7f4384a 100644
 --- a/lib/i18n/messages/zh-TW.ts
 +++ b/lib/i18n/messages/zh-TW.ts
 @@ -118,8 +118,8 @@ export const zhTWLocale: LocalePlugin = {
@@ -65142,7 +65193,7 @@ index 92512e09..7f4384a7 100644
      "mcp.importNote.literal-secret": "{field} 以明文保存了一項機密，因此此伺服器只能儲存在全域 mcp.json 中。",
      "mcp.importNote.cli-option-ignored": "{cli} 的選項 {option} 在 pi 中沒有對應項目，已忽略。",
 diff --git a/lib/i18n/registry.ts b/lib/i18n/registry.ts
-index d3c7b3ca..a6838044 100644
+index d3c7b3c..a683804 100644
 --- a/lib/i18n/registry.ts
 +++ b/lib/i18n/registry.ts
 @@ -2,9 +2,15 @@ import { enLocale } from "./messages/en";
@@ -65163,7 +65214,7 @@ index d3c7b3ca..a6838044 100644
  /**
   * 根据标识获取已注册的语言包。
 diff --git a/lib/i18n/types.ts b/lib/i18n/types.ts
-index d5b0e98a..852196e4 100644
+index d5b0e98..852196e 100644
 --- a/lib/i18n/types.ts
 +++ b/lib/i18n/types.ts
 @@ -1,10 +1,11 @@
@@ -65191,7 +65242,7 @@ index d5b0e98a..852196e4 100644
  /** A `t()` function: a message key and its interpolation params to the text in the current locale. */
 diff --git a/lib/ime.ts b/lib/ime.ts
 new file mode 100644
-index 00000000..be3a8db0
+index 0000000..be3a8db
 --- /dev/null
 +++ b/lib/ime.ts
 @@ -0,0 +1,17 @@
@@ -65214,7 +65265,7 @@ index 00000000..be3a8db0
 +}
 diff --git a/lib/installed-fonts.ts b/lib/installed-fonts.ts
 new file mode 100644
-index 00000000..df0445df
+index 0000000..df0445d
 --- /dev/null
 +++ b/lib/installed-fonts.ts
 @@ -0,0 +1,28 @@
@@ -65247,7 +65298,7 @@ index 00000000..df0445df
 +  return name && name !== font.family ? `${name} (${font.family})` : font.family;
 +}
 diff --git a/lib/new-session-context.ts b/lib/new-session-context.ts
-index a1e84ce0..c77aa088 100644
+index a1e84ce..c77aa08 100644
 --- a/lib/new-session-context.ts
 +++ b/lib/new-session-context.ts
 @@ -9,6 +9,7 @@
@@ -65277,7 +65328,7 @@ index a1e84ce0..c77aa088 100644
  /** What the sidebar reports for its cwd, for the bar above a fresh composer. */
 diff --git a/lib/preview-runtime.ts b/lib/preview-runtime.ts
 new file mode 100644
-index 00000000..4f10b934
+index 0000000..4f10b93
 --- /dev/null
 +++ b/lib/preview-runtime.ts
 @@ -0,0 +1,65 @@
@@ -65348,7 +65399,7 @@ index 00000000..4f10b934
 +}
 diff --git a/lib/preview-theme-kit.test.mjs b/lib/preview-theme-kit.test.mjs
 new file mode 100644
-index 00000000..1114ceeb
+index 0000000..1114cee
 --- /dev/null
 +++ b/lib/preview-theme-kit.test.mjs
 @@ -0,0 +1,87 @@
@@ -65441,7 +65492,7 @@ index 00000000..1114ceeb
 +});
 diff --git a/lib/preview-theme-kit.ts b/lib/preview-theme-kit.ts
 new file mode 100644
-index 00000000..c98df2d9
+index 0000000..c98df2d
 --- /dev/null
 +++ b/lib/preview-theme-kit.ts
 @@ -0,0 +1,193 @@
@@ -65640,7 +65691,7 @@ index 00000000..c98df2d9
 +}
 diff --git a/lib/relay/__fixtures__/noise-vectors.json b/lib/relay/__fixtures__/noise-vectors.json
 new file mode 100644
-index 00000000..e15d0850
+index 0000000..e15d085
 --- /dev/null
 +++ b/lib/relay/__fixtures__/noise-vectors.json
 @@ -0,0 +1,85 @@
@@ -65732,7 +65783,7 @@ index 00000000..e15d0850
 \ No newline at end of file
 diff --git a/lib/relay/connector.test.mjs b/lib/relay/connector.test.mjs
 new file mode 100644
-index 00000000..73808991
+index 0000000..7380899
 --- /dev/null
 +++ b/lib/relay/connector.test.mjs
 @@ -0,0 +1,462 @@
@@ -66200,7 +66251,7 @@ index 00000000..73808991
 +});
 diff --git a/lib/relay/connector.ts b/lib/relay/connector.ts
 new file mode 100644
-index 00000000..37539893
+index 0000000..3753989
 --- /dev/null
 +++ b/lib/relay/connector.ts
 @@ -0,0 +1,702 @@
@@ -66908,7 +66959,7 @@ index 00000000..37539893
 +}
 diff --git a/lib/relay/frames.test.mjs b/lib/relay/frames.test.mjs
 new file mode 100644
-index 00000000..c4512304
+index 0000000..c451230
 --- /dev/null
 +++ b/lib/relay/frames.test.mjs
 @@ -0,0 +1,48 @@
@@ -66962,7 +67013,7 @@ index 00000000..c4512304
 +});
 diff --git a/lib/relay/frames.ts b/lib/relay/frames.ts
 new file mode 100644
-index 00000000..2d7a13a5
+index 0000000..2d7a13a
 --- /dev/null
 +++ b/lib/relay/frames.ts
 @@ -0,0 +1,135 @@
@@ -67103,7 +67154,7 @@ index 00000000..2d7a13a5
 +}
 diff --git a/lib/relay/mark.test.mjs b/lib/relay/mark.test.mjs
 new file mode 100644
-index 00000000..1ef6fefe
+index 0000000..1ef6fef
 --- /dev/null
 +++ b/lib/relay/mark.test.mjs
 @@ -0,0 +1,85 @@
@@ -67194,7 +67245,7 @@ index 00000000..1ef6fefe
 +});
 diff --git a/lib/relay/mark.ts b/lib/relay/mark.ts
 new file mode 100644
-index 00000000..8ba9b643
+index 0000000..8ba9b64
 --- /dev/null
 +++ b/lib/relay/mark.ts
 @@ -0,0 +1,67 @@
@@ -67267,7 +67318,7 @@ index 00000000..8ba9b643
 +}
 diff --git a/lib/relay/noise.test.mjs b/lib/relay/noise.test.mjs
 new file mode 100644
-index 00000000..3c691a9f
+index 0000000..3c691a9
 --- /dev/null
 +++ b/lib/relay/noise.test.mjs
 @@ -0,0 +1,133 @@
@@ -67406,7 +67457,7 @@ index 00000000..3c691a9f
 +});
 diff --git a/lib/relay/noise.ts b/lib/relay/noise.ts
 new file mode 100644
-index 00000000..821a724f
+index 0000000..821a724
 --- /dev/null
 +++ b/lib/relay/noise.ts
 @@ -0,0 +1,377 @@
@@ -67789,7 +67840,7 @@ index 00000000..821a724f
 +}
 diff --git a/lib/relay/phone-client.ts b/lib/relay/phone-client.ts
 new file mode 100644
-index 00000000..4801006f
+index 0000000..4801006
 --- /dev/null
 +++ b/lib/relay/phone-client.ts
 @@ -0,0 +1,358 @@
@@ -68153,7 +68204,7 @@ index 00000000..4801006f
 +}
 diff --git a/lib/relay/runtime.ts b/lib/relay/runtime.ts
 new file mode 100644
-index 00000000..d15ef214
+index 0000000..d15ef21
 --- /dev/null
 +++ b/lib/relay/runtime.ts
 @@ -0,0 +1,58 @@
@@ -68217,7 +68268,7 @@ index 00000000..d15ef214
 +}
 diff --git a/lib/relay/store.ts b/lib/relay/store.ts
 new file mode 100644
-index 00000000..37706883
+index 0000000..3770688
 --- /dev/null
 +++ b/lib/relay/store.ts
 @@ -0,0 +1,175 @@
@@ -68398,7 +68449,7 @@ index 00000000..37706883
 +}
 diff --git a/lib/remote-access.ts b/lib/remote-access.ts
 new file mode 100644
-index 00000000..0899b028
+index 0000000..0899b02
 --- /dev/null
 +++ b/lib/remote-access.ts
 @@ -0,0 +1,296 @@
@@ -68699,7 +68750,7 @@ index 00000000..0899b028
 +  return { ok: true, config: { hostname, logins } };
 +}
 diff --git a/lib/request-security.ts b/lib/request-security.ts
-index 983e322d..30805650 100644
+index 983e322..3080565 100644
 --- a/lib/request-security.ts
 +++ b/lib/request-security.ts
 @@ -1,4 +1,10 @@
@@ -68749,7 +68800,7 @@ index 983e322d..30805650 100644
    return isProxyRewrittenSameOrigin(request, origin);
  }
 diff --git a/lib/rpc-manager.ts b/lib/rpc-manager.ts
-index 52eb6aea..261b377d 100644
+index 52eb6ae..261b377 100644
 --- a/lib/rpc-manager.ts
 +++ b/lib/rpc-manager.ts
 @@ -16,6 +16,7 @@ import { realPathOrResolved } from "./paths";
@@ -68902,7 +68953,7 @@ index 52eb6aea..261b377d 100644
      skillsBinding?.setActiveToolsGetter(() => inner.getActiveToolNames());
 diff --git a/lib/scheduled-tasks/api.ts b/lib/scheduled-tasks/api.ts
 new file mode 100644
-index 00000000..79fa4296
+index 0000000..79fa429
 --- /dev/null
 +++ b/lib/scheduled-tasks/api.ts
 @@ -0,0 +1,57 @@
@@ -68965,7 +69016,7 @@ index 00000000..79fa4296
 +}
 diff --git a/lib/scheduled-tasks/calendar.test.mjs b/lib/scheduled-tasks/calendar.test.mjs
 new file mode 100644
-index 00000000..d17c30dc
+index 0000000..d17c30d
 --- /dev/null
 +++ b/lib/scheduled-tasks/calendar.test.mjs
 @@ -0,0 +1,50 @@
@@ -69021,7 +69072,7 @@ index 00000000..d17c30dc
 +});
 diff --git a/lib/scheduled-tasks/calendar.ts b/lib/scheduled-tasks/calendar.ts
 new file mode 100644
-index 00000000..ba93b60a
+index 0000000..ba93b60
 --- /dev/null
 +++ b/lib/scheduled-tasks/calendar.ts
 @@ -0,0 +1,65 @@
@@ -69092,7 +69143,7 @@ index 00000000..ba93b60a
 +}
 diff --git a/lib/scheduled-tasks/catch-up.test.mjs b/lib/scheduled-tasks/catch-up.test.mjs
 new file mode 100644
-index 00000000..cc7dd15b
+index 0000000..cc7dd15
 --- /dev/null
 +++ b/lib/scheduled-tasks/catch-up.test.mjs
 @@ -0,0 +1,76 @@
@@ -69174,7 +69225,7 @@ index 00000000..cc7dd15b
 +});
 diff --git a/lib/scheduled-tasks/catch-up.ts b/lib/scheduled-tasks/catch-up.ts
 new file mode 100644
-index 00000000..027bb1a4
+index 0000000..027bb1a
 --- /dev/null
 +++ b/lib/scheduled-tasks/catch-up.ts
 @@ -0,0 +1,49 @@
@@ -69229,7 +69280,7 @@ index 00000000..027bb1a4
 +}
 diff --git a/lib/scheduled-tasks/client.ts b/lib/scheduled-tasks/client.ts
 new file mode 100644
-index 00000000..e98b95bf
+index 0000000..e98b95b
 --- /dev/null
 +++ b/lib/scheduled-tasks/client.ts
 @@ -0,0 +1,105 @@
@@ -69340,7 +69391,7 @@ index 00000000..e98b95bf
 +}
 diff --git a/lib/scheduled-tasks/cron.property.test.mjs b/lib/scheduled-tasks/cron.property.test.mjs
 new file mode 100644
-index 00000000..8364c2b7
+index 0000000..8364c2b
 --- /dev/null
 +++ b/lib/scheduled-tasks/cron.property.test.mjs
 @@ -0,0 +1,48 @@
@@ -69394,7 +69445,7 @@ index 00000000..8364c2b7
 +});
 diff --git a/lib/scheduled-tasks/cron.test.mjs b/lib/scheduled-tasks/cron.test.mjs
 new file mode 100644
-index 00000000..f4cb7157
+index 0000000..f4cb715
 --- /dev/null
 +++ b/lib/scheduled-tasks/cron.test.mjs
 @@ -0,0 +1,56 @@
@@ -69456,7 +69507,7 @@ index 00000000..f4cb7157
 +});
 diff --git a/lib/scheduled-tasks/cron.ts b/lib/scheduled-tasks/cron.ts
 new file mode 100644
-index 00000000..32687a33
+index 0000000..32687a3
 --- /dev/null
 +++ b/lib/scheduled-tasks/cron.ts
 @@ -0,0 +1,116 @@
@@ -69578,7 +69629,7 @@ index 00000000..32687a33
 +}
 diff --git a/lib/scheduled-tasks/events.ts b/lib/scheduled-tasks/events.ts
 new file mode 100644
-index 00000000..bf6c1e9e
+index 0000000..bf6c1e9
 --- /dev/null
 +++ b/lib/scheduled-tasks/events.ts
 @@ -0,0 +1,23 @@
@@ -69607,7 +69658,7 @@ index 00000000..bf6c1e9e
 +}
 diff --git a/lib/scheduled-tasks/index.ts b/lib/scheduled-tasks/index.ts
 new file mode 100644
-index 00000000..38b3344b
+index 0000000..38b3344
 --- /dev/null
 +++ b/lib/scheduled-tasks/index.ts
 @@ -0,0 +1,29 @@
@@ -69642,7 +69693,7 @@ index 00000000..38b3344b
 +}
 diff --git a/lib/scheduled-tasks/lease.test.mjs b/lib/scheduled-tasks/lease.test.mjs
 new file mode 100644
-index 00000000..16ed54cc
+index 0000000..16ed54c
 --- /dev/null
 +++ b/lib/scheduled-tasks/lease.test.mjs
 @@ -0,0 +1,74 @@
@@ -69722,7 +69773,7 @@ index 00000000..16ed54cc
 +});
 diff --git a/lib/scheduled-tasks/lease.ts b/lib/scheduled-tasks/lease.ts
 new file mode 100644
-index 00000000..80d61a7f
+index 0000000..80d61a7
 --- /dev/null
 +++ b/lib/scheduled-tasks/lease.ts
 @@ -0,0 +1,95 @@
@@ -69823,7 +69874,7 @@ index 00000000..80d61a7f
 +}
 diff --git a/lib/scheduled-tasks/notification-text.test.mjs b/lib/scheduled-tasks/notification-text.test.mjs
 new file mode 100644
-index 00000000..823df420
+index 0000000..823df42
 --- /dev/null
 +++ b/lib/scheduled-tasks/notification-text.test.mjs
 @@ -0,0 +1,67 @@
@@ -69896,7 +69947,7 @@ index 00000000..823df420
 +});
 diff --git a/lib/scheduled-tasks/notification-text.ts b/lib/scheduled-tasks/notification-text.ts
 new file mode 100644
-index 00000000..252b68dd
+index 0000000..252b68d
 --- /dev/null
 +++ b/lib/scheduled-tasks/notification-text.ts
 @@ -0,0 +1,74 @@
@@ -69976,7 +70027,7 @@ index 00000000..252b68dd
 +}
 diff --git a/lib/scheduled-tasks/run-error.test.mjs b/lib/scheduled-tasks/run-error.test.mjs
 new file mode 100644
-index 00000000..36b6a414
+index 0000000..36b6a41
 --- /dev/null
 +++ b/lib/scheduled-tasks/run-error.test.mjs
 @@ -0,0 +1,22 @@
@@ -70004,7 +70055,7 @@ index 00000000..36b6a414
 +});
 diff --git a/lib/scheduled-tasks/run-error.ts b/lib/scheduled-tasks/run-error.ts
 new file mode 100644
-index 00000000..816b0d9b
+index 0000000..816b0d9
 --- /dev/null
 +++ b/lib/scheduled-tasks/run-error.ts
 @@ -0,0 +1,22 @@
@@ -70032,7 +70083,7 @@ index 00000000..816b0d9b
 +}
 diff --git a/lib/scheduled-tasks/run-index.test.mjs b/lib/scheduled-tasks/run-index.test.mjs
 new file mode 100644
-index 00000000..ab4b08c3
+index 0000000..ab4b08c
 --- /dev/null
 +++ b/lib/scheduled-tasks/run-index.test.mjs
 @@ -0,0 +1,62 @@
@@ -70100,7 +70151,7 @@ index 00000000..ab4b08c3
 +});
 diff --git a/lib/scheduled-tasks/run-index.ts b/lib/scheduled-tasks/run-index.ts
 new file mode 100644
-index 00000000..723cb53f
+index 0000000..723cb53
 --- /dev/null
 +++ b/lib/scheduled-tasks/run-index.ts
 @@ -0,0 +1,81 @@
@@ -70187,7 +70238,7 @@ index 00000000..723cb53f
 +}
 diff --git a/lib/scheduled-tasks/runner.test.mjs b/lib/scheduled-tasks/runner.test.mjs
 new file mode 100644
-index 00000000..9cbab493
+index 0000000..9cbab49
 --- /dev/null
 +++ b/lib/scheduled-tasks/runner.test.mjs
 @@ -0,0 +1,202 @@
@@ -70395,7 +70446,7 @@ index 00000000..9cbab493
 +});
 diff --git a/lib/scheduled-tasks/runner.ts b/lib/scheduled-tasks/runner.ts
 new file mode 100644
-index 00000000..1cd3eb92
+index 0000000..1cd3eb9
 --- /dev/null
 +++ b/lib/scheduled-tasks/runner.ts
 @@ -0,0 +1,186 @@
@@ -70587,7 +70638,7 @@ index 00000000..1cd3eb92
 +}
 diff --git a/lib/scheduled-tasks/runtime.ts b/lib/scheduled-tasks/runtime.ts
 new file mode 100644
-index 00000000..af619173
+index 0000000..af61917
 --- /dev/null
 +++ b/lib/scheduled-tasks/runtime.ts
 @@ -0,0 +1,26 @@
@@ -70619,7 +70670,7 @@ index 00000000..af619173
 +};
 diff --git a/lib/scheduled-tasks/schedule-presets.test.mjs b/lib/scheduled-tasks/schedule-presets.test.mjs
 new file mode 100644
-index 00000000..c3e36508
+index 0000000..c3e3650
 --- /dev/null
 +++ b/lib/scheduled-tasks/schedule-presets.test.mjs
 @@ -0,0 +1,43 @@
@@ -70668,7 +70719,7 @@ index 00000000..c3e36508
 +});
 diff --git a/lib/scheduled-tasks/schedule-presets.ts b/lib/scheduled-tasks/schedule-presets.ts
 new file mode 100644
-index 00000000..a289b0e6
+index 0000000..a289b0e
 --- /dev/null
 +++ b/lib/scheduled-tasks/schedule-presets.ts
 @@ -0,0 +1,61 @@
@@ -70735,7 +70786,7 @@ index 00000000..a289b0e6
 +}
 diff --git a/lib/scheduled-tasks/scheduler.test.mjs b/lib/scheduled-tasks/scheduler.test.mjs
 new file mode 100644
-index 00000000..f1fb5451
+index 0000000..f1fb545
 --- /dev/null
 +++ b/lib/scheduled-tasks/scheduler.test.mjs
 @@ -0,0 +1,330 @@
@@ -71071,7 +71122,7 @@ index 00000000..f1fb5451
 +});
 diff --git a/lib/scheduled-tasks/scheduler.ts b/lib/scheduled-tasks/scheduler.ts
 new file mode 100644
-index 00000000..e18827e0
+index 0000000..e18827e
 --- /dev/null
 +++ b/lib/scheduled-tasks/scheduler.ts
 @@ -0,0 +1,361 @@
@@ -71438,7 +71489,7 @@ index 00000000..e18827e0
 +}
 diff --git a/lib/scheduled-tasks/shared-stream.test.mjs b/lib/scheduled-tasks/shared-stream.test.mjs
 new file mode 100644
-index 00000000..8ab1e62a
+index 0000000..8ab1e62
 --- /dev/null
 +++ b/lib/scheduled-tasks/shared-stream.test.mjs
 @@ -0,0 +1,143 @@
@@ -71587,7 +71638,7 @@ index 00000000..8ab1e62a
 +});
 diff --git a/lib/scheduled-tasks/shared-stream.ts b/lib/scheduled-tasks/shared-stream.ts
 new file mode 100644
-index 00000000..41808d39
+index 0000000..41808d3
 --- /dev/null
 +++ b/lib/scheduled-tasks/shared-stream.ts
 @@ -0,0 +1,134 @@
@@ -71727,7 +71778,7 @@ index 00000000..41808d39
 +}
 diff --git a/lib/scheduled-tasks/store.test.mjs b/lib/scheduled-tasks/store.test.mjs
 new file mode 100644
-index 00000000..b711e9c1
+index 0000000..b711e9c
 --- /dev/null
 +++ b/lib/scheduled-tasks/store.test.mjs
 @@ -0,0 +1,142 @@
@@ -71875,7 +71926,7 @@ index 00000000..b711e9c1
 +});
 diff --git a/lib/scheduled-tasks/store.ts b/lib/scheduled-tasks/store.ts
 new file mode 100644
-index 00000000..4cf2e02a
+index 0000000..4cf2e02
 --- /dev/null
 +++ b/lib/scheduled-tasks/store.ts
 @@ -0,0 +1,237 @@
@@ -72118,7 +72169,7 @@ index 00000000..4cf2e02a
 +}
 diff --git a/lib/scheduled-tasks/task-input.test.mjs b/lib/scheduled-tasks/task-input.test.mjs
 new file mode 100644
-index 00000000..f8f1331c
+index 0000000..f8f1331
 --- /dev/null
 +++ b/lib/scheduled-tasks/task-input.test.mjs
 @@ -0,0 +1,145 @@
@@ -72269,7 +72320,7 @@ index 00000000..f8f1331c
 +});
 diff --git a/lib/scheduled-tasks/task-input.ts b/lib/scheduled-tasks/task-input.ts
 new file mode 100644
-index 00000000..e2ac5a05
+index 0000000..e2ac5a0
 --- /dev/null
 +++ b/lib/scheduled-tasks/task-input.ts
 @@ -0,0 +1,217 @@
@@ -72492,7 +72543,7 @@ index 00000000..e2ac5a05
 +}
 diff --git a/lib/scheduled-tasks/test-helpers.mjs b/lib/scheduled-tasks/test-helpers.mjs
 new file mode 100644
-index 00000000..6467977f
+index 0000000..6467977
 --- /dev/null
 +++ b/lib/scheduled-tasks/test-helpers.mjs
 @@ -0,0 +1,48 @@
@@ -72546,7 +72597,7 @@ index 00000000..6467977f
 +}
 diff --git a/lib/scheduled-tasks/types.ts b/lib/scheduled-tasks/types.ts
 new file mode 100644
-index 00000000..e5a73643
+index 0000000..e5a7364
 --- /dev/null
 +++ b/lib/scheduled-tasks/types.ts
 @@ -0,0 +1,130 @@
@@ -72682,7 +72733,7 @@ index 00000000..e5a73643
 +  | { type: "scheduler_owner"; owner: boolean };
 diff --git a/lib/session-prompts.ts b/lib/session-prompts.ts
 new file mode 100644
-index 00000000..8b0fa724
+index 0000000..8b0fa72
 --- /dev/null
 +++ b/lib/session-prompts.ts
 @@ -0,0 +1,189 @@
@@ -72876,7 +72927,7 @@ index 00000000..8b0fa724
 +  return result;
 +}
 diff --git a/lib/session-reader.ts b/lib/session-reader.ts
-index 5429037b..c6035eea 100644
+index 5429037..c6035ee 100644
 --- a/lib/session-reader.ts
 +++ b/lib/session-reader.ts
 @@ -16,6 +16,7 @@ import { skillExpansionToCommand } from "./slash-display";
@@ -72919,7 +72970,7 @@ index 5429037b..c6035eea 100644
        ...(project?.branch ? { branch: project.branch } : {}),
 diff --git a/lib/system-fonts.ts b/lib/system-fonts.ts
 new file mode 100644
-index 00000000..bf92913f
+index 0000000..bf92913
 --- /dev/null
 +++ b/lib/system-fonts.ts
 @@ -0,0 +1,54 @@
@@ -72979,7 +73030,7 @@ index 00000000..bf92913f
 +}
 diff --git a/lib/tailscale-status.ts b/lib/tailscale-status.ts
 new file mode 100644
-index 00000000..f0c22bbd
+index 0000000..f0c22bb
 --- /dev/null
 +++ b/lib/tailscale-status.ts
 @@ -0,0 +1,81 @@
@@ -73065,7 +73116,7 @@ index 00000000..f0c22bbd
 +  return { state: "missing" };
 +}
 diff --git a/lib/terminal-manager.ts b/lib/terminal-manager.ts
-index ba03ec7f..f4f53d28 100644
+index ba03ec7..f4f53d2 100644
 --- a/lib/terminal-manager.ts
 +++ b/lib/terminal-manager.ts
 @@ -5,6 +5,7 @@ import { homedir } from "os";
@@ -73108,7 +73159,7 @@ index ba03ec7f..f4f53d28 100644
      cols: dimension(cols, 80),
 diff --git a/lib/terminal-settings.ts b/lib/terminal-settings.ts
 new file mode 100644
-index 00000000..305ac008
+index 0000000..305ac00
 --- /dev/null
 +++ b/lib/terminal-settings.ts
 @@ -0,0 +1,30 @@
@@ -73144,7 +73195,7 @@ index 00000000..305ac008
 +}
 diff --git a/lib/terminal-shells.ts b/lib/terminal-shells.ts
 new file mode 100644
-index 00000000..38a4e546
+index 0000000..38a4e54
 --- /dev/null
 +++ b/lib/terminal-shells.ts
 @@ -0,0 +1,83 @@
@@ -73232,7 +73283,7 @@ index 00000000..38a4e546
 +  return { shells, defaultPath: preferred?.path ?? fallback?.path ?? shells[0]?.path ?? null };
 +}
 diff --git a/lib/types.ts b/lib/types.ts
-index 4b666ce3..ad2abb07 100644
+index 4b666ce..ad2abb0 100644
 --- a/lib/types.ts
 +++ b/lib/types.ts
 @@ -273,10 +273,17 @@ export interface SessionTreeNode {
@@ -73290,7 +73341,7 @@ index 4b666ce3..ad2abb07 100644
 +}
 diff --git a/lib/user-home.ts b/lib/user-home.ts
 new file mode 100644
-index 00000000..8b830627
+index 0000000..8b83062
 --- /dev/null
 +++ b/lib/user-home.ts
 @@ -0,0 +1,34 @@
@@ -73330,7 +73381,7 @@ index 00000000..8b830627
 +}
 diff --git a/lib/user-image-display.ts b/lib/user-image-display.ts
 new file mode 100644
-index 00000000..607ab6e9
+index 0000000..607ab6e
 --- /dev/null
 +++ b/lib/user-image-display.ts
 @@ -0,0 +1,54 @@
@@ -73389,7 +73440,7 @@ index 00000000..607ab6e9
 +  return Array.isArray(content) ? content.filter((block) => block && typeof block === "object" && block.type === "image").length : 0;
 +}
 diff --git a/lib/web-push.test.mjs b/lib/web-push.test.mjs
-index a27d1e59..a671f637 100644
+index a27d1e5..a671f63 100644
 --- a/lib/web-push.test.mjs
 +++ b/lib/web-push.test.mjs
 @@ -162,3 +162,10 @@ test("vapidSubject defaults to a valid https URL, not mailto:localhost", async (
@@ -73404,7 +73455,7 @@ index a27d1e59..a671f637 100644
 +  assert.equal(isDesktopWebPushDisabled({ PI_DESKTOP_INSTANCE_ID: "inst" }), true);
 +});
 diff --git a/lib/web-push.ts b/lib/web-push.ts
-index f5b6d329..96515887 100644
+index f5b6d32..9651588 100644
 --- a/lib/web-push.ts
 +++ b/lib/web-push.ts
 @@ -4,12 +4,15 @@ import webpush from "web-push";
@@ -73469,7 +73520,7 @@ index f5b6d329..96515887 100644
  }
 diff --git a/lib/workspace-state.ts b/lib/workspace-state.ts
 new file mode 100644
-index 00000000..6c89a52c
+index 0000000..6c89a52
 --- /dev/null
 +++ b/lib/workspace-state.ts
 @@ -0,0 +1,44 @@
@@ -73518,7 +73569,7 @@ index 00000000..6c89a52c
 +  return false;
 +}
 diff --git a/next.config.ts b/next.config.ts
-index 566fcb02..ff5db347 100644
+index 566fcb0..ff5db34 100644
 --- a/next.config.ts
 +++ b/next.config.ts
 @@ -4,6 +4,8 @@ import { dirname, join } from "path";
@@ -73544,7 +73595,7 @@ index 566fcb02..ff5db347 100644
    experimental: {
      // proxy.ts matches /api/:path*, and Next buffers the request body whenever
 diff --git a/proxy.ts b/proxy.ts
-index 0ea805fe..7ed0dade 100644
+index 0ea805f..7ed0dad 100644
 --- a/proxy.ts
 +++ b/proxy.ts
 @@ -15,6 +15,13 @@ import {
@@ -73604,7 +73655,7 @@ index 0ea805fe..7ed0dade 100644
      if (request.nextUrl.pathname === "/login") {
 diff --git a/public/fonts/LICENSE-material-symbols.txt b/public/fonts/LICENSE-material-symbols.txt
 new file mode 100644
-index 00000000..d6456956
+index 0000000..d645695
 --- /dev/null
 +++ b/public/fonts/LICENSE-material-symbols.txt
 @@ -0,0 +1,202 @@
@@ -73812,7 +73863,7 @@ index 00000000..d6456956
 +   limitations under the License.
 diff --git a/public/fonts/LICENSE-noto-sans-mono.txt b/public/fonts/LICENSE-noto-sans-mono.txt
 new file mode 100644
-index 00000000..6843f318
+index 0000000..6843f31
 --- /dev/null
 +++ b/public/fonts/LICENSE-noto-sans-mono.txt
 @@ -0,0 +1,93 @@
@@ -100825,7 +100876,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/public/icons/catppuccin/README.md b/public/icons/catppuccin/README.md
-index fb09204b..182fe54b 100644
+index fb09204..182fe54 100644
 --- a/public/icons/catppuccin/README.md
 +++ b/public/icons/catppuccin/README.md
 @@ -2,9 +2,9 @@
@@ -101667,7 +101718,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/public/offline.html b/public/offline.html
-index 0dac4b22..da4d6121 100644
+index 0dac4b2..da4d612 100644
 --- a/public/offline.html
 +++ b/public/offline.html
 @@ -4,7 +4,7 @@
@@ -101693,7 +101744,7 @@ index 0dac4b22..da4d6121 100644
      </main>
    </body>
 diff --git a/public/sw.js b/public/sw.js
-index 93b5c547..1f09bee2 100644
+index 93b5c54..1f09bee 100644
 --- a/public/sw.js
 +++ b/public/sw.js
 @@ -4,9 +4,9 @@ const STATIC_CACHE = `${CACHE_PREFIX}-static-${CACHE_VERSION}`;
@@ -101710,7 +101761,7 @@ index 93b5c547..1f09bee2 100644
  // A reachable port backed by a dead upstream accepts the connection and then
  // never answers: fetch() neither resolves nor rejects, so the navigation hangs
 diff --git a/public/sw.test.mjs b/public/sw.test.mjs
-index 96ed7d54..33e4a0c6 100644
+index 96ed7d5..33e4a0c 100644
 --- a/public/sw.test.mjs
 +++ b/public/sw.test.mjs
 @@ -228,9 +228,9 @@ test("install precaches offline assets but not the runtime manifest", async () =
@@ -101728,7 +101779,7 @@ index 96ed7d54..33e4a0c6 100644
  });
 diff --git a/relay/package.json b/relay/package.json
 new file mode 100644
-index 00000000..deefec14
+index 0000000..deefec1
 --- /dev/null
 +++ b/relay/package.json
 @@ -0,0 +1,16 @@
@@ -101750,7 +101801,7 @@ index 00000000..deefec14
 +}
 diff --git a/relay/server.mjs b/relay/server.mjs
 new file mode 100644
-index 00000000..88fcf16e
+index 0000000..88fcf16
 --- /dev/null
 +++ b/relay/server.mjs
 @@ -0,0 +1,347 @@
@@ -102103,7 +102154,7 @@ index 00000000..88fcf16e
 +}
 diff --git a/scripts/build-preview-runtime.mjs b/scripts/build-preview-runtime.mjs
 new file mode 100644
-index 00000000..82e3320b
+index 0000000..82e3320
 --- /dev/null
 +++ b/scripts/build-preview-runtime.mjs
 @@ -0,0 +1,110 @@
@@ -102219,7 +102270,7 @@ index 00000000..82e3320b
 +});
 diff --git a/scripts/dartbin-layer.mjs b/scripts/dartbin-layer.mjs
 new file mode 100644
-index 00000000..e449dcb4
+index 0000000..e449dcb
 --- /dev/null
 +++ b/scripts/dartbin-layer.mjs
 @@ -0,0 +1,60 @@
@@ -102285,7 +102336,7 @@ index 00000000..e449dcb4
 +}
 diff --git a/scripts/dartbin-ownership.json b/scripts/dartbin-ownership.json
 new file mode 100644
-index 00000000..2c221b2c
+index 0000000..2c221b2
 --- /dev/null
 +++ b/scripts/dartbin-ownership.json
 @@ -0,0 +1,97 @@
@@ -102388,7 +102439,7 @@ index 00000000..2c221b2c
 +}
 diff --git a/scripts/dartbin-theme.test.mjs b/scripts/dartbin-theme.test.mjs
 new file mode 100644
-index 00000000..adc1beda
+index 0000000..adc1bed
 --- /dev/null
 +++ b/scripts/dartbin-theme.test.mjs
 @@ -0,0 +1,146 @@
@@ -102540,7 +102591,7 @@ index 00000000..adc1beda
 +});
 diff --git a/src-tauri/pi-agent-desktop-package.json b/src-tauri/pi-agent-desktop-package.json
 new file mode 100644
-index 00000000..b90802d3
+index 0000000..b90802d
 --- /dev/null
 +++ b/src-tauri/pi-agent-desktop-package.json
 @@ -0,0 +1,5 @@
@@ -102550,7 +102601,7 @@ index 00000000..b90802d3
 +  "private": true
 +}
 diff --git a/tsconfig.json b/tsconfig.json
-index d9eba3f8..4d229ad3 100644
+index d9eba3f..4d229ad 100644
 --- a/tsconfig.json
 +++ b/tsconfig.json
 @@ -9,6 +9,7 @@
@@ -102574,7 +102625,7 @@ index d9eba3f8..4d229ad3 100644
      "node_modules",
 diff --git a/vendor/pi-agent-desktop.pin b/vendor/pi-agent-desktop.pin
 new file mode 100644
-index 00000000..303f1630
+index 0000000..303f163
 --- /dev/null
 +++ b/vendor/pi-agent-desktop.pin
 @@ -0,0 +1,6 @@
@@ -102586,7 +102637,7 @@ index 00000000..303f1630
 +}
 diff --git a/vendor/pi-web.pin b/vendor/pi-web.pin
 new file mode 100644
-index 00000000..7592f5f0
+index 0000000..7592f5f
 --- /dev/null
 +++ b/vendor/pi-web.pin
 @@ -0,0 +1,7 @@
@@ -102599,7 +102650,7 @@ index 00000000..7592f5f0
 +}
 diff --git a/vendor/pi.pin b/vendor/pi.pin
 new file mode 100644
-index 00000000..05e974d3
+index 0000000..05e974d
 --- /dev/null
 +++ b/vendor/pi.pin
 @@ -0,0 +1,7 @@

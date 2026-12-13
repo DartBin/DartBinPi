@@ -1,2 +1,10 @@
 # Keep generated JavaScript byte counts consistent with its checked-in manifest.
 public/preview-runtime/*.js text eol=lf
+
+# Release tooling reads these as LF text. A CRLF checkout (Windows with
+# core.autocrlf=true) breaks them: `git apply` rejects the patches, and the
+# public-snapshot scrubber's regexes stop matching, so the release gate fails
+# on a machine where the same commit works on macOS.
+*.patch text eol=lf
+*.sh text eol=lf
+*.mjs text eol=lf

@@ -25,16 +25,9 @@ if (
 ) {
   problems.push(`pi-web is ${local["pi-web"]}; latest Release is ${remote["pi-web"].version}`);
 }
-if (
-  remote["pi-agent-desktop"]
-  && compareVersions(local["pi-agent-desktop"], remote["pi-agent-desktop"].version) <= 0
-) {
-  // Equal is as wrong as older: the tag already exists, so the release job would fail
-  // with `already_exists` after the whole matrix had built.
-  problems.push(
-    `pi-agent-desktop is ${local["pi-agent-desktop"]}; it must be newer than the latest Release ${remote["pi-agent-desktop"].version}`,
-  );
-}
+
+// pi-agent-desktop is our own line: its version is chosen locally (see
+// scripts/bump-pi-agent-desktop-version.mjs), never compared to a remote.
 
 const expectedManifest = createComponentManifest(local);
 const actualManifest = JSON.parse(await readFile(

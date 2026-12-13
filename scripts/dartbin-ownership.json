@@ -8,7 +8,6 @@
     "app/settings.css",
     "app/native-theme.css",
     "docs/native-theme.md",
-    "docs/ownership-boundaries.md",
     "scripts/fork-ownership.json",
     "scripts/upstream-css-baseline.mjs",
     "scripts/upstream-css-baseline.json",

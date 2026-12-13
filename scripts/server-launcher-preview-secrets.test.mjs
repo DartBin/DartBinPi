@@ -116,7 +116,7 @@ test("a manifest the launcher cannot rotate is reported and the server still sta
   const dir = await stageLauncher(t, `console.log("server started"); process.exit(0);\n`, "{ not json");
   const result = runLauncher(dir);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /\[Pi Agent\] could not rotate preview-mode secrets/);
+  assert.match(result.stderr, /\[DartBin Pi\] could not rotate preview-mode secrets/);
   assert.match(result.stdout, /server started/);
 });
 

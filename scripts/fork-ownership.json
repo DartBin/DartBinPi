@@ -281,7 +281,6 @@
     "src-tauri/",
     "desktop/",
     "scripts/",
-    ".github/workflows/",
     "app/native-theme.css",
     "app/api/updates/",
     "components/desktop/",
