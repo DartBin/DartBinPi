@@ -17,3 +17,15 @@
   RMDir /r "$INSTDIR\resources\server\node_modules"
   RMDir /r "$INSTDIR\resources\server\.next-desktop\server\route-cache"
 !macroend
+
+; Register dartbin-pi:// URL scheme under HKCU so terminal one-liners work on Windows.
+!macro NSIS_HOOK_POSTINSTALL
+  WriteRegStr HKCU "Software\Classes\dartbin-pi" "" "URL:DartBin Pi Protocol"
+  WriteRegStr HKCU "Software\Classes\dartbin-pi" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\dartbin-pi\DefaultIcon" "" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  WriteRegStr HKCU "Software\Classes\dartbin-pi\shell\open\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  DeleteRegKey HKCU "Software\Classes\dartbin-pi"
+!macroend

@@ -6,12 +6,7 @@
   "upstreamOwnedNeverEdit": [
     "app/globals.css",
     "app/settings.css",
-    "app/native-theme.css",
-    "docs/native-theme.md",
-    "scripts/fork-ownership.json",
-    "scripts/upstream-css-baseline.mjs",
-    "scripts/upstream-css-baseline.json",
-    "components/fork-extractions.test.mjs"
+    "app/native-theme.css"
   ],
   "dartbinOwnedPaths": [
     "app/dartbin-theme.css",
@@ -21,7 +16,21 @@
     "public/fonts/material-symbols-rounded.woff2",
     "lib/dartbin/startup-model-refresh.ts",
     "scripts/dartbin-ownership.json",
-    "scripts/dartbin-theme.test.mjs"
+    "scripts/dartbin-theme.test.mjs",
+    "components/dartbin/ModelRefreshControls.tsx",
+    "lib/dartbin/provider-model-refresh.ts",
+    "lib/dartbin/provider-model-refresh.test.mjs",
+    "components/dartbin/SessionSearchModal.tsx",
+    "lib/dartbin/image-compress.ts",
+    "lib/dartbin/phase2-productivity.test.mjs",
+    "lib/dartbin/session-search-shortcut.ts",
+    "lib/dartbin/task-notifications.ts",
+    "app/api/plugins/magpie/route.ts",
+    "components/dartbin/MagpiePluginPanel.tsx",
+    "lib/dartbin/magpie-plugin.ts",
+    "lib/dartbin/magpie-plugin.test.mjs",
+    "lib/dartbin/deep-link.ts",
+    "lib/dartbin/deep-link.test.mjs"
   ],
   "upstreamFilesWeTouch": [
     {
@@ -85,10 +94,28 @@
       "guard": "scripts/dartbin-theme.test.mjs"
     },
     {
-      "path": "src-tauri/src/native_prefs.rs",
-      "change": "LIGHT_WINDOW_BG (248, 249, 251) and DARK_WINDOW_BG (16, 16, 18)",
-      "why": "matches the DartBin --bg chrome palette so desktop cold starts do not flash an off-tone frame",
-      "guard": "scripts/dartbin-theme.test.mjs"
+      "path": "app/api/models/refresh/route.ts",
+      "change": "GET refresh status endpoint and unified POST refresh across built-in/extension catalogs plus custom models.json endpoints",
+      "why": "allows startup auto-refresh to cover custom endpoint providers and notify mounted windows when new models arrive",
+      "guard": "lib/dartbin/provider-model-refresh.test.mjs"
+    },
+    {
+      "path": "components/ModelsConfig.tsx",
+      "change": "sidebar Refresh all provider models action, per-provider header Refresh models buttons, and persistent custom discovery fetch button",
+      "why": "gives users explicit 1-click model refresh across OAuth, API-key, and custom models.json providers",
+      "guard": "components/ModelsConfig.test.mjs"
+    },
+    {
+      "path": "components/EnabledModelsSection.tsx",
+      "change": "notifyModelsCatalogRefreshed() dispatch when catalog refresh reports changes",
+      "why": "keeps ChatWindow and ModelSelector synchronized after refreshing models inside Settings",
+      "guard": "components/EnabledModelsSection.test.mjs"
+    },
+    {
+      "path": "components/PluginsConfig.tsx",
+      "change": "mounts MagpieSidebarGroup, MagpiePluginDetail, and MagpieFeaturedCard from components/dartbin/MagpiePluginPanel.tsx",
+      "why": "exposes official native Magpie smart router as an opt-in managed basic plugin with version check, 1-click upgrade, and conflict cleanup",
+      "guard": "components/PluginsConfig.test.mjs, lib/dartbin/magpie-plugin.test.mjs"
     }
   ],
   "syncProcedure": [

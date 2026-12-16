@@ -7,6 +7,19 @@
       <key>NSAllowsLocalNetworking</key>
       <true/>
     </dict>
+    <key>CFBundleURLTypes</key>
+    <array>
+      <dict>
+        <key>CFBundleTypeRole</key>
+        <string>Editor</string>
+        <key>CFBundleURLName</key>
+        <string>com.dartbin.pi.deeplink</string>
+        <key>CFBundleURLSchemes</key>
+        <array>
+          <string>dartbin-pi</string>
+        </array>
+      </dict>
+    </array>
     <key>NSDesktopFolderUsageDescription</key>
     <string>Pi Agent 需要访问您的桌面文件夹,以便在添加项目时选择其中的目录。Pi Agent needs access to your Desktop folder to pick a project directory.</string>
     <key>NSDocumentsFolderUsageDescription</key>

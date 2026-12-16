@@ -17,6 +17,8 @@ use std::os::windows::process::CommandExt as _;
 
 use tauri::{AppHandle, Emitter, Manager, RunEvent, Url};
 
+mod deep_link;
+mod diagnostics;
 mod logging;
 mod native_prefs;
 mod pi_runtime;
@@ -170,7 +172,7 @@ fn explorer_select_arg(path: &Path) -> Result<std::ffi::OsString, String> {
     Ok(arg)
 }
 
-fn open_path_with_default_app(path: &Path) -> Result<(), String> {
+pub(crate) fn open_path_with_default_app(path: &Path) -> Result<(), String> {
     if !path.exists() {
         return Err(format!("Path does not exist: {}", path.display()));
     }
@@ -1279,53 +1281,28 @@ mod tests {
     }
 }
 
-/// The server never came up. Log it and quit cleanly. A manual launch also
-/// tells the user and points at the logs; a login launch stays silent because
-/// nobody is waiting on it, and opening the app again retries.
+/// The server never came up. Open the offline-capable visual diagnostics
+/// window (or quit silently if launched at login).
 fn report_startup_failure(app: &AppHandle, error: &str) {
-    desktop_log(app, &format!("startup failed: {error}"));
-    if launched_at_login() {
-        app.exit(1);
-        return;
-    }
-    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-    let handle = app.clone();
-    app.dialog()
-        .message(format!(
-            "DartBin Pi could not start its background service.\n\n{error}\n\nOpening the app again retries."
-        ))
-        .title("DartBin Pi")
-        .kind(MessageDialogKind::Error)
-        .show(move |_| handle.exit(1));
+    diagnostics::show_startup_diagnostics(
+        app,
+        diagnostics::DiagnosticsKind::ServerFailure,
+        error,
+    );
 }
 
-/// A missing or outdated Node.js gets its own dialog: the fix is a download,
-/// not a retry, so the Ok button opens the Node.js page.
+/// A missing or outdated Node.js opens the offline visual diagnostics window
+/// with a primary Download Node.js 22.19+ action and 1-click Retry.
 #[cfg(feature = "custom-protocol")]
 fn report_node_problem(app: &AppHandle, problem: &NodeProblem) {
-    desktop_log(app, &format!("startup failed: {problem}"));
-    if launched_at_login() {
-        app.exit(1);
-        return;
-    }
-    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-    let handle = app.clone();
-    app.dialog()
-        .message(format!(
-            "{problem}\n\nPi Agent runs on Node.js and does not bundle its own copy."
-        ))
-        .title("DartBin Pi")
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            "Download Node.js".into(),
-            "Quit".into(),
-        ))
-        .show(move |accepted| {
-            if accepted {
-                let _ = open_external_url("https://nodejs.org/en/download".into());
-            }
-            handle.exit(1);
-        });
+    let kind = match problem {
+        NodeProblem::Missing => diagnostics::DiagnosticsKind::NodeMissing,
+        NodeProblem::TooOld { path, version } => diagnostics::DiagnosticsKind::NodeTooOld {
+            path: path.clone(),
+            version: version.clone(),
+        },
+    };
+    diagnostics::show_startup_diagnostics(app, kind, &problem.to_string());
 }
 
 #[cfg(not(feature = "custom-protocol"))]
@@ -1398,7 +1375,10 @@ fn focus_existing_instance(path: &Path) -> bool {
             // The primary's focus monitor polls this file (see
             // `spawn_focus_monitor`); the secondary never signals it.
             if let Some(request) = focus_request_path() {
-                let _ = fs::write(&request, b"1");
+                let payload = deep_link::extract_deep_link_from_args(env::args())
+                    .map(|target| target.raw)
+                    .unwrap_or_else(|| "1".to_string());
+                let _ = fs::write(&request, payload.as_bytes());
             }
             return true;
         }
@@ -1482,11 +1462,19 @@ fn spawn_focus_monitor(app: AppHandle) {
     thread::spawn(move || loop {
         if let Some(request) = focus_request_path() {
             if request.exists() {
+                let raw_request = fs::read_to_string(&request).unwrap_or_default();
                 // Consume the request before dispatching so a repeat request
                 // while the window cannot be raised still triggers a retry.
                 let _ = fs::remove_file(&request);
+                let deep_target = deep_link::parse_deep_link(raw_request.trim());
                 let value = app.clone();
-                let _ = app.run_on_main_thread(move || show_main_window(&value));
+                let _ = app.run_on_main_thread(move || {
+                    if let Some(target) = deep_target {
+                        deep_link::dispatch_deep_link(&value, target);
+                    } else {
+                        show_main_window(&value);
+                    }
+                });
             }
         }
         thread::sleep(Duration::from_millis(120));
@@ -1520,9 +1508,16 @@ pub fn run() {
     // Must be the first plugin. A later launch focuses the primary instance
     // before it can start another server, even from a different app copy.
     #[cfg(any(windows, target_os = "macos"))]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        let deep_target = deep_link::extract_deep_link_from_args(&args);
         let value = app.clone();
-        let _ = app.run_on_main_thread(move || shell::show_main_window(&value));
+        let _ = app.run_on_main_thread(move || {
+            if let Some(target) = deep_target {
+                deep_link::dispatch_deep_link(&value, target);
+            } else {
+                shell::show_main_window(&value);
+            }
+        });
     }));
     let app = builder
         // Launch at login. The OS entry (LaunchAgent / registry Run key /
@@ -1583,11 +1578,13 @@ pub fn run() {
             }
             let action = match event.id().as_ref() {
                 "new-session" => Some("new-session"),
+                "global-search" => Some("global-search"),
                 "settings-general" => Some("settings-general"),
                 "settings-models" => Some("settings-models"),
                 _ => None,
             };
             let Some(action) = action else { return };
+            shell::show_main_window(app);
             if let Err(error) = app.emit("pi-agent-menu-action", action) {
                 eprintln!("Pi Agent menu action failed: {error}");
             }
@@ -1596,6 +1593,7 @@ pub fn run() {
         .manage(PopupMenuSelection::default())
         .manage(DesktopApiToken(desktop_api_token))
         .manage(upgrade::UpgradeState::default())
+        .manage(deep_link::PendingDeepLink::default())
         .invoke_handler(tauri::generate_handler![
             get_desktop_api_token,
             open_external_url,
@@ -1612,6 +1610,7 @@ pub fn run() {
             window_painted,
             set_ui_theme,
             clear_app_cache,
+            deep_link::take_pending_deep_link,
             update::get_app_version,
             update::check_update,
             upgrade::download_update,
@@ -1623,6 +1622,11 @@ pub fn run() {
             pi_runtime::pi_runtime_restart
         ])
         .setup(move |app| {
+            if let Some(state) = app.try_state::<CloseQuits>() {
+                if let Ok(mut guard) = state.0.lock() {
+                    *guard = native_prefs::read_stored_close_quits(app.handle());
+                }
+            }
             desktop_log(
                 app.handle(),
                 &format!(
@@ -1632,6 +1636,8 @@ pub fn run() {
                     env::consts::OS
                 ),
             );
+            #[cfg(all(windows, feature = "custom-protocol"))]
+            deep_link::ensure_windows_protocol_registered();
             // Updates are served via signed dartbin.online/dartbin-pi/version.json
             // (`update::check_update` + `upgrade::download_update` / `install_update`).
 
@@ -1681,7 +1687,23 @@ pub fn run() {
             // last successful launch (fixes WebKitGTK loading stale hashed
             // Next.js assets after an upgrade).
             reconcile_webview_cache_for_version(app.handle());
-            let window = build_window(app.handle(), url)?;
+            let launch_url = if let Some(initial_dl) = deep_link::extract_deep_link_from_args(env::args()) {
+                desktop_log(
+                    app.handle(),
+                    &format!("cold-start deep link: {}", initial_dl.raw),
+                );
+                if initial_dl.cwd.is_some() || initial_dl.session.is_some() {
+                    if let Some(state) = app.try_state::<deep_link::PendingDeepLink>() {
+                        if let Ok(mut slot) = state.0.lock() {
+                            *slot = Some(initial_dl.clone());
+                        }
+                    }
+                }
+                deep_link::apply_deep_link_to_startup_url(&url, &initial_dl)
+            } else {
+                url
+            };
+            let window = build_window(app.handle(), launch_url)?;
             // Safety net: whatever the page does, the hidden window appears.
             schedule_reveal_deadline(app.handle());
             if launched_at_login() {
@@ -1708,22 +1730,37 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == WINDOW_LABEL {
-                if let tauri::WindowEvent::Destroyed = event {
-                    shell::on_main_window_destroyed(window.app_handle());
+            if window.label() == diagnostics::DIAGNOSTICS_WINDOW_LABEL {
+                if matches!(event, tauri::WindowEvent::Destroyed)
+                    && window.app_handle().get_webview_window(WINDOW_LABEL).is_none()
+                {
+                    window.app_handle().exit(1);
                 }
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    let quit = window
-                        .app_handle()
-                        .try_state::<CloseQuits>()
-                        .and_then(|state| state.0.lock().ok().map(|guard| *guard))
-                        .unwrap_or(false);
-                    if quit {
-                        quit_application(window.app_handle());
-                    } else {
-                        api.prevent_close();
-                        let _ = window.hide();
+                return;
+            }
+            if window.label() == WINDOW_LABEL {
+                match event {
+                    tauri::WindowEvent::Destroyed => {
+                        shell::on_main_window_destroyed(window.app_handle());
                     }
+                    tauri::WindowEvent::Focused(focused) => {
+                        shell::notify_window_active(window.app_handle(), *focused);
+                    }
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        let quit = window
+                            .app_handle()
+                            .try_state::<CloseQuits>()
+                            .and_then(|state| state.0.lock().ok().map(|guard| *guard))
+                            .unwrap_or(false);
+                        if quit {
+                            quit_application(window.app_handle());
+                        } else {
+                            api.prevent_close();
+                            let _ = window.hide();
+                            shell::notify_window_active(window.app_handle(), false);
+                        }
+                    }
+                    _ => {}
                 }
             }
         })
@@ -1751,11 +1788,30 @@ pub fn run() {
             remove_instance_lock();
         }
         #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => {
+            for url in urls {
+                if let Some(target) = deep_link::parse_deep_link(url.as_str()) {
+                    deep_link::dispatch_deep_link(app_handle, target);
+                    break;
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
         RunEvent::Reopen {
             has_visible_windows,
             ..
-        } if !has_visible_windows => {
-            shell::show_main_window(app_handle);
+        } => {
+            let needs_restore = !has_visible_windows
+                || app_handle
+                    .get_webview_window(WINDOW_LABEL)
+                    .map(|window| {
+                        !window.is_visible().unwrap_or(true)
+                            || window.is_minimized().unwrap_or(false)
+                    })
+                    .unwrap_or(true);
+            if needs_restore {
+                shell::show_main_window(app_handle);
+            }
         }
         _ => {}
     });

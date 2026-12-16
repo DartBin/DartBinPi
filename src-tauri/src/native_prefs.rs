@@ -250,6 +250,19 @@ fn write_ui_prefs_theme(app: &AppHandle, theme: &str) -> Result<(), String> {
     write_ui_prefs(app, &prefs)
 }
 
+pub fn read_stored_close_quits(app: &AppHandle) -> bool {
+    read_ui_prefs(app)
+        .get("closeQuits")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+}
+
+pub fn write_ui_prefs_close_quits(app: &AppHandle, quit: bool) -> Result<(), String> {
+    let mut prefs = read_ui_prefs(app);
+    prefs["closeQuits"] = serde_json::Value::Bool(quit);
+    write_ui_prefs(app, &prefs)
+}
+
 #[cfg(feature = "custom-protocol")]
 pub fn read_last_server_port(app: &AppHandle) -> Option<u16> {
     read_ui_prefs(app)

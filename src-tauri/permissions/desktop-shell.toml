@@ -77,3 +77,8 @@ commands.allow = ["clear_app_cache"]
 identifier = "allow-pi-runtime"
 description = "Allows the local desktop to inspect and stage signed DartBin Pi runtimes."
 commands.allow = ["pi_runtime_status", "pi_runtime_check", "pi_runtime_install", "pi_runtime_restart"]
+
+[[permission]]
+identifier = "allow-take-pending-deep-link"
+description = "Allows the UI to drain any cold-start dartbin-pi:// deep link queued during launch."
+commands.allow = ["take_pending_deep_link"]

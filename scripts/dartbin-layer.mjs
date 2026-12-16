@@ -93,7 +93,7 @@ function assemble(target, patch, includeLocal) {
   }
   const local = includeLocal
     ? (existsSync(privateDir) ? readdirSync(privateDir, { withFileTypes: true }) : [])
-      .filter((entry) => entry.isFile() && entry.name.endsWith(".patch"))
+      .filter((entry) => entry.isFile() && !entry.name.startsWith(".") && entry.name.endsWith(".patch"))
       .map((entry) => join(privateDir, entry.name)).sort()
     : [];
   if (includeLocal && local.length === 0) throw new Error("No local release patches in .dartbin-local/patches/.");

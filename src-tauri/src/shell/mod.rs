@@ -43,6 +43,10 @@ static MAIN_WINDOW_REVEALED: AtomicBool = AtomicBool::new(false);
 const REVEAL_AFTER_PAGE_LOAD: Duration = Duration::from_millis(1500);
 const REVEAL_DEADLINE: Duration = Duration::from_secs(6);
 
+pub fn is_main_window_revealed() -> bool {
+    MAIN_WINDOW_REVEALED.load(Ordering::SeqCst)
+}
+
 /// Shows the main window the first time it is called. A launch at login stays
 /// in the tray: the window is revealed by the user, through `show_main_window`.
 fn reveal_main_window(app: &AppHandle, reason: &str) {
@@ -83,11 +87,23 @@ pub fn schedule_reveal_after_page_load(app: &AppHandle) {
     reveal_main_window_later(app, REVEAL_AFTER_PAGE_LOAD, "page-load fallback");
 }
 
+pub fn notify_window_active(app: &AppHandle, active: bool) {
+    if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
+        let script = if active {
+            "window.dispatchEvent(new CustomEvent('dartbin:window-active',{detail:true}))"
+        } else {
+            "window.dispatchEvent(new CustomEvent('dartbin:window-active',{detail:false}))"
+        };
+        let _ = window.eval(script);
+    }
+}
+
 pub fn show_main_window(app: &AppHandle) {
     MAIN_WINDOW_REVEALED.store(true, Ordering::SeqCst);
     if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
         #[cfg(target_os = "macos")]
         if window_appkit::show_hidden_window_masked(app, &window) {
+            notify_window_active(app, true);
             return;
         }
         let _ = window.show();
@@ -95,6 +111,7 @@ pub fn show_main_window(app: &AppHandle) {
         let _ = window.set_focus();
         #[cfg(target_os = "macos")]
         window_appkit::refresh_traffic_lights(&window);
+        notify_window_active(app, true);
     }
 }
 
@@ -123,6 +140,7 @@ pub fn set_close_quits(app: AppHandle, quit: bool) -> Result<(), String> {
             .lock()
             .map_err(|_| "close-behavior lock poisoned".to_string())? = quit;
     }
+    let _ = crate::native_prefs::write_ui_prefs_close_quits(&app, quit);
     Ok(())
 }
 
@@ -139,8 +157,11 @@ pub fn app_ready(app: AppHandle, reason: Option<String>) -> Result<(), String> {
     let reason: String = reason.chars().take(80).collect();
     let label = format!("ui ready ({reason})");
     let on_main = app.clone();
-    app.run_on_main_thread(move || reveal_main_window(&on_main, &label))
-        .map_err(|error| error.to_string())
+    app.run_on_main_thread(move || {
+        reveal_main_window(&on_main, &label);
+        crate::deep_link::flush_pending_deep_link(&on_main);
+    })
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

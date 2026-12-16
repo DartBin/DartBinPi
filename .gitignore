@@ -81,6 +81,7 @@ e2e_*.mjs
 # Generated installers and machine-local API tokens (never commit even to private repo)
 /release/
 scripts/release.local.ps1
+scripts/release.local.sh
 scripts/update-signing.key.json
 *.key
 *.p12

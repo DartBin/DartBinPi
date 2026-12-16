@@ -3,7 +3,7 @@
 //   node scripts/dartbin-dev.mjs [--local] [--port 30141]
 //   node scripts/dartbin-dev.mjs --build
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -50,6 +50,13 @@ try {
   const applied = await run(process.execPath, [
     join(rootDir, "scripts", "dartbin-layer.mjs"), "apply", target, ...(includeLocal ? ["--local"] : []),
   ], { cwd: rootDir });
+  if (applied === 0) {
+    mkdirSync(join(target, "src-tauri"), { recursive: true });
+    cpSync(
+      join(rootDir, "src-tauri", "pi-agent-desktop-package.json"),
+      join(target, "src-tauri", "pi-agent-desktop-package.json"),
+    );
+  }
   if (applied === 0 && await run("npm", ["ci", "--no-audit", "--no-fund"], {
     cwd: target,
     shell: process.platform === "win32",

@@ -9,6 +9,13 @@ pub fn build_macos_app_menu(app: &AppHandle) -> Result<(), Box<dyn std::error::E
     let app_name = app.package_info().name.clone();
     let new_session =
         MacMenuItem::with_id(app, "new-session", "New Session", true, Some("CmdOrCtrl+N"))?;
+    let global_search = MacMenuItem::with_id(
+        app,
+        "global-search",
+        "Search All Sessions…",
+        true,
+        Some("CmdOrCtrl+Shift+F"),
+    )?;
     let general_settings = MacMenuItem::with_id(
         app,
         "settings-general",
@@ -66,6 +73,8 @@ pub fn build_macos_app_menu(app: &AppHandle) -> Result<(), Box<dyn std::error::E
             &PredefinedMenuItem::copy(app, None)?,
             &PredefinedMenuItem::paste(app, None)?,
             &PredefinedMenuItem::select_all(app, None)?,
+            &separator,
+            &global_search,
         ],
     )?;
     let settings_menu =

@@ -46,9 +46,16 @@ pub fn build_window(app: &tauri::AppHandle, app_url: Url) -> tauri::Result<Webvi
     webview_recovery::remember_main_url(&app_url);
     let navigation_origin = app_url.clone();
     let stored_theme = read_stored_theme(app);
+    let is_dev_instance =
+        app.config().identifier.ends_with(".dev") || cfg!(not(feature = "custom-protocol"));
+    let initial_title = if is_dev_instance {
+        "DartBin Pi [Dev]"
+    } else {
+        "DartBin Pi"
+    };
 
     let mut builder = WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::External(app_url))
-        .title("DartBin Pi")
+        .title(initial_title)
         .inner_size(1440.0, 900.0)
         .min_inner_size(900.0, 600.0)
         .resizable(true)
@@ -115,6 +122,9 @@ pub fn build_window(app: &tauri::AppHandle, app_url: Url) -> tauri::Result<Webvi
     // Lets native-theme.css apply desktop-only conventions (arrow cursors,
     // non-selectable chrome) without touching the browser build.
     builder = builder.initialization_script(DESKTOP_MARKER_SCRIPT);
+    if is_dev_instance {
+        builder = builder.initialization_script(DEV_MARKER_SCRIPT);
+    }
 
     // Hide the native title bar. macOS keeps the traffic-light controls
     // (overlaid on our own top bar); other platforms go fully frameless and
@@ -168,3 +178,5 @@ pub fn build_window(app: &tauri::AppHandle, app_url: Url) -> tauri::Result<Webvi
 
 const DESKTOP_MARKER_SCRIPT: &str =
     r#"(function(){try{document.documentElement.classList.add("native-desktop");}catch(e){}})();"#;
+const DEV_MARKER_SCRIPT: &str =
+    r#"(function(){try{document.documentElement.dataset.dartbinDev="true";}catch(e){}})();"#;
