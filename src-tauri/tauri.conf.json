@@ -35,5 +35,13 @@
       "minimumSystemVersion": "11.0",
       "signingIdentity": "-"
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDcyMjRDOEU5OTEwODRDODcKUldTSFRBaVI2Y2drY3RWQ1AxbmZVcExEbWxjeE11Z1V0c2taWjNEVG1qSjE1cTJET3Z3ZVBLT1kK",
+      "endpoints": [
+        "https://dartbin.online/dartbin-pi/tauri-latest.json"
+      ]
+    }
   }
 }

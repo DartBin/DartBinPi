@@ -18,6 +18,13 @@ use tokio::io::AsyncWriteExt;
 
 use crate::update::{build_http_client, fetch_verified_manifest};
 
+pub(crate) const TAURI_NATIVE_PATH: &str = "tauri-native";
+
+pub(crate) struct PendingNativeUpdate {
+    pub(crate) update: tauri_plugin_updater::Update,
+    pub(crate) bytes: Option<Vec<u8>>,
+}
+
 #[derive(Clone)]
 struct VerifiedInstall {
     path: PathBuf,
@@ -28,8 +35,26 @@ struct VerifiedInstall {
 #[derive(Default)]
 pub struct UpgradeState {
     cancel: AtomicBool,
+    cancel_notify: tokio::sync::Notify,
     busy: AtomicBool,
     verified: Mutex<Option<VerifiedInstall>>,
+    pub(crate) native_update: tokio::sync::Mutex<Option<PendingNativeUpdate>>,
+}
+
+impl UpgradeState {
+    pub(crate) async fn set_native_update(&self, update: Option<tauri_plugin_updater::Update>) {
+        *self.native_update.lock().await = update.map(|u| PendingNativeUpdate {
+            update: u,
+            bytes: None,
+        });
+    }
+}
+
+struct BusyGuard<'a>(&'a AtomicBool);
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -40,11 +65,24 @@ struct ProgressPayload {
     attempt: u32,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct DownloadOutcome {
+    pub path: String,
+    /// `"tauri"`（原生静默更新）或 `"custom"`（降级为自研签名安装包）。
+    pub engine: String,
+    pub fallback_reason: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct InstallOutcome {
     /// true 表示需要用户手动完成安装（例如 macOS 拖入应用程序 / Windows 便携版提示）。
     pub manual: bool,
     pub message: Option<String>,
+    /// `"tauri"` 或 `"custom"`。
+    pub engine: String,
+    /// 原生安装失败时为 true，前端据此自动降级到自研安装包下载安装。
+    pub fallback_needed: bool,
+    pub fallback_reason: Option<String>,
 }
 
 fn emit_progress(app: &tauri::AppHandle, downloaded: u64, total: u64, attempt: u32) {
@@ -241,35 +279,93 @@ pub async fn download_update(
     url: String,
     sha256: String,
     filename: String,
-) -> Result<String, String> {
+) -> Result<DownloadOutcome, String> {
     if state.busy.swap(true, Ordering::SeqCst) {
         return Err("已有正在进行的下载".into());
     }
+    let _busy_guard = BusyGuard(&state.busy);
     state.cancel.store(false, Ordering::SeqCst);
 
-    // 丢弃前端传入的 sha256，强制回查已验签清单获取权威值
-    let _frontend_sha = sha256;
-    let (verified_sha, kind) = match resolve_against_verified_manifest(&url).await {
-        Ok(v) => v,
-        Err(e) => {
-            state.busy.store(false, Ordering::SeqCst);
-            return Err(e);
+    // 1. 优先尝试 Tauri 原生更新下载 + minisign 验签
+    let mut fallback_reason: Option<String> = None;
+    let native_candidate = state.native_update.lock().await.take();
+    if let Some(mut pending) = native_candidate {
+        emit_progress(&app, 0, 0, 1);
+        let mut downloaded: u64 = 0;
+        let mut last_emit = Instant::now();
+
+        let dl_res: Result<Vec<u8>, String> = if state.cancel.load(Ordering::SeqCst) {
+            Err("已取消下载".into())
+        } else {
+            tokio::select! {
+                biased;
+                _ = state.cancel_notify.notified() => Err("已取消下载".into()),
+                res = pending.update.download(
+                    |chunk_len, content_len| {
+                        downloaded += chunk_len as u64;
+                        let total = content_len.unwrap_or(0);
+                        if last_emit.elapsed() >= Duration::from_millis(150) {
+                            emit_progress(&app, downloaded, total, 1);
+                            last_emit = Instant::now();
+                        }
+                    },
+                    || {},
+                ) => res.map_err(|e| e.to_string()),
+            }
+        };
+
+        match dl_res {
+            Ok(bytes) => {
+                let total = bytes.len() as u64;
+                emit_progress(&app, total, total, 1);
+                crate::logging::desktop_log(
+                    &app,
+                    &format!(
+                        "download_update ok engine=tauri version={} bytes={total}",
+                        pending.update.version
+                    ),
+                );
+                pending.bytes = Some(bytes);
+                *state.native_update.lock().await = Some(pending);
+                return Ok(DownloadOutcome {
+                    path: TAURI_NATIVE_PATH.to_string(),
+                    engine: "tauri".into(),
+                    fallback_reason: None,
+                });
+            }
+            Err(err) if err == "已取消下载" => {
+                // 用户主动取消：保留原生更新句柄以便再次点击重试，不触发降级。
+                *state.native_update.lock().await = Some(pending);
+                return Err(err);
+            }
+            Err(native_err) => {
+                crate::logging::desktop_log(
+                    &app,
+                    &format!("download_update native failed, falling back to custom: {native_err}"),
+                );
+                if url.trim().is_empty() {
+                    return Err(format!("原生更新下载失败：{native_err}"));
+                }
+                fallback_reason = Some(native_err);
+            }
         }
-    };
+    }
+
+    // 2. 降级（或已处于自研通道）：丢弃前端传入的 sha256，强制回查已验签清单获取权威值
+    let _frontend_sha = sha256;
+    let (verified_sha, kind) = resolve_against_verified_manifest(&url).await.map_err(|e| {
+        match &fallback_reason {
+            Some(native_err) => format!("原生更新失败（{native_err}），降级下载也失败：{e}"),
+            None => e,
+        }
+    })?;
 
     let dir = update_tmp_dir();
-    if let Err(e) = tokio::fs::create_dir_all(&dir).await {
-        state.busy.store(false, Ordering::SeqCst);
-        return Err(format!("创建临时目录失败: {e}"));
-    }
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| format!("创建临时目录失败: {e}"))?;
     let dest = dir.join(safe_filename(&filename));
-    let client = match build_http_client(600) {
-        Ok(c) => c,
-        Err(e) => {
-            state.busy.store(false, Ordering::SeqCst);
-            return Err(e);
-        }
-    };
+    let client = build_http_client(600)?;
 
     let res = download_with_retries(
         &client,
@@ -282,38 +378,74 @@ pub async fn download_update(
     )
     .await;
 
-    state.busy.store(false, Ordering::SeqCst);
-
     match res {
         Ok(()) => {
             let real = std::fs::canonicalize(&dest)
                 .map_err(|e| format!("安装包已下载但路径解析失败: {e}"))?;
+            crate::logging::desktop_log(
+                &app,
+                &format!(
+                    "download_update ok engine=custom file={} kind={} sha256={}",
+                    real.display(),
+                    kind,
+                    verified_sha
+                ),
+            );
             *state.verified.lock().unwrap_or_else(|e| e.into_inner()) = Some(VerifiedInstall {
                 path: real,
                 sha256: verified_sha,
                 kind,
             });
-            Ok(dest.to_string_lossy().to_string())
+            Ok(DownloadOutcome {
+                path: dest.to_string_lossy().to_string(),
+                engine: "custom".into(),
+                fallback_reason,
+            })
         }
-        Err(err) => Err(err),
+        Err(err) => {
+            crate::logging::desktop_log(
+                &app,
+                &format!("download_update failed engine=custom url={url}: {err}"),
+            );
+            if err == "已取消下载" {
+                Err(err)
+            } else if let Some(native_err) = fallback_reason {
+                Err(format!("原生更新失败（{native_err}），降级下载也失败：{err}"))
+            } else {
+                Err(err)
+            }
+        }
     }
 }
 
 #[tauri::command]
 pub fn cancel_update_download(state: tauri::State<'_, UpgradeState>) {
     state.cancel.store(true, Ordering::SeqCst);
+    state.cancel_notify.notify_waiters();
 }
 
-#[cfg(target_os = "windows")]
-fn exit_later(app: tauri::AppHandle) {
+/// 在启动外部安装器或打开 macOS DMG 后主动退出旧版应用与内嵌 Node 服务，
+/// 避免 Windows 安装器（NSIS/MSI）或 macOS 访达拖入「应用程序」时被旧进程锁住文件。
+fn exit_for_installer(app: tauri::AppHandle, delay_ms: u64) {
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(700));
+        use tauri::Manager;
+        std::thread::sleep(Duration::from_millis(delay_ms));
+        crate::logging::desktop_log(
+            &app,
+            "exit_for_installer: stopping local server and exiting old app process",
+        );
+        if let Some(server) = app.try_state::<crate::DesktopServer>() {
+            server.stop_for_restart();
+        }
         app.exit(0);
+        // 兜底：若 WebView 线程拖慢退出，800ms 后强制结束旧进程以彻底解除文件占用。
+        std::thread::sleep(Duration::from_millis(800));
+        std::process::exit(0);
     });
 }
 
 #[cfg(target_os = "windows")]
-fn shell_execute_runas(file: &std::ffi::OsStr, params: &str) -> Result<(), String> {
+fn shell_execute_win(verb: &str, file: &std::ffi::OsStr, params: &str) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -322,14 +454,14 @@ fn shell_execute_runas(file: &std::ffi::OsStr, params: &str) -> Result<(), Strin
         s.encode_wide().chain(std::iter::once(0)).collect()
     }
 
-    let verb = wide(std::ffi::OsStr::new("runas"));
+    let verb_w = wide(std::ffi::OsStr::new(verb));
     let file_w = wide(file);
     let params_w = wide(std::ffi::OsStr::new(params));
 
     let code = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
-            verb.as_ptr(),
+            verb_w.as_ptr(),
             file_w.as_ptr(),
             params_w.as_ptr(),
             std::ptr::null(),
@@ -343,7 +475,7 @@ fn shell_execute_runas(file: &std::ffi::OsStr, params: &str) -> Result<(), Strin
             ""
         };
         return Err(format!(
-            "需要管理员权限完成安装，提权启动失败（代码 {code}）{hint}"
+            "安装程序启动失败（代码 {code}）{hint}"
         ));
     }
     Ok(())
@@ -444,12 +576,110 @@ fn verified_target(
 }
 
 #[tauri::command]
-pub fn install_update(
+pub async fn install_update(
     app: tauri::AppHandle,
     state: tauri::State<'_, UpgradeState>,
     path: String,
     kind: String,
 ) -> Result<InstallOutcome, String> {
+    // 1. Tauri 原生原地静默安装路径
+    if path == TAURI_NATIVE_PATH {
+        if crate::is_portable_mode() {
+            state.set_native_update(None).await;
+            return Ok(InstallOutcome {
+                manual: true,
+                message: Some(
+                    "检测到当前运行的是便携版。请前往官网下载最新的便携版压缩包解压覆盖。"
+                        .into(),
+                ),
+                engine: "custom".into(),
+                fallback_needed: false,
+                fallback_reason: None,
+            });
+        }
+
+        let pending = state.native_update.lock().await.take();
+        let Some(PendingNativeUpdate {
+            update,
+            bytes: Some(bytes),
+        }) = pending
+        else {
+            return Ok(InstallOutcome {
+                manual: false,
+                message: None,
+                engine: "tauri".into(),
+                fallback_needed: true,
+                fallback_reason: Some("未找到已校验的原生更新包，准备切换为安装包更新".into()),
+            });
+        };
+
+        let target_version = update.version.clone();
+        crate::logging::desktop_log(
+            &app,
+            &format!("install_update start engine=tauri version={target_version}"),
+        );
+
+        let install_res =
+            tauri::async_runtime::spawn_blocking(move || update.install(&bytes)).await;
+
+        match install_res {
+            Ok(Ok(())) => {
+                crate::logging::desktop_log(
+                    &app,
+                    &format!(
+                        "install_update ok engine=tauri version={target_version}, scheduling restart"
+                    ),
+                );
+                #[cfg(not(target_os = "windows"))]
+                {
+                    let app_for_restart = app.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(350));
+                        if let Err(err) = crate::shell::restart::request(&app_for_restart) {
+                            crate::logging::desktop_log(
+                                &app_for_restart,
+                                &format!("restart after native update failed: {err}"),
+                            );
+                        }
+                    });
+                }
+                return Ok(InstallOutcome {
+                    manual: false,
+                    message: Some("原生更新安装完成，正在自动重启应用…".into()),
+                    engine: "tauri".into(),
+                    fallback_needed: false,
+                    fallback_reason: None,
+                });
+            }
+            Ok(Err(err)) => {
+                let reason = format!("原生安装失败：{err}");
+                crate::logging::desktop_log(
+                    &app,
+                    &format!("install_update native failed (fallback_needed=true): {err}"),
+                );
+                return Ok(InstallOutcome {
+                    manual: false,
+                    message: None,
+                    engine: "tauri".into(),
+                    fallback_needed: true,
+                    fallback_reason: Some(reason),
+                });
+            }
+            Err(join_err) => {
+                let reason = format!("原生安装线程异常：{join_err}");
+                crate::logging::desktop_log(&app, &reason);
+                return Ok(InstallOutcome {
+                    manual: false,
+                    message: None,
+                    engine: "tauri".into(),
+                    fallback_needed: true,
+                    fallback_reason: Some(reason),
+                });
+            }
+        }
+    }
+
+    // 2. 自研签名安装包降级路径
     let _frontend_kind = kind;
     let pkg = PathBuf::from(&path);
     let (real, verified) = {
@@ -461,7 +691,7 @@ pub fn install_update(
     crate::logging::desktop_log(
         &app,
         &format!(
-            "install_update verified file={} kind={} sha256={}",
+            "install_update verified engine=custom file={} kind={} sha256={}",
             real.display(),
             kind,
             verified.sha256
@@ -477,6 +707,9 @@ pub fn install_update(
                     "检测到当前运行的是便携版。请前往官网下载最新的便携版压缩包解压覆盖。"
                         .into(),
                 ),
+                engine: "custom".into(),
+                fallback_needed: false,
+                fallback_reason: None,
             });
         }
         let installer = native_installer_path(&real);
@@ -487,37 +720,50 @@ pub fn install_update(
                 installer.display(),
                 log_path.display()
             );
-            shell_execute_runas(std::ffi::OsStr::new("msiexec.exe"), &params)?;
+            shell_execute_win("runas", std::ffi::OsStr::new("msiexec.exe"), &params)?;
             true
         } else {
-            shell_execute_runas(installer.as_os_str(), "/S /R")?;
+            // 与 tauri-plugin-updater 保持一致使用 "open" 而不强制 "runas"：
+            // NSIS 默认按当前用户目录安装，强制提权既触发多余 UAC 还会导致重启后的应用处于管理员权限，破坏文件拖放（UIPI）。
+            shell_execute_win("open", installer.as_os_str(), "/P /UPDATE /R")?;
             false
         };
         if needs_scheduled_relaunch {
             schedule_relaunch();
         }
-        exit_later(app);
-        return Ok(InstallOutcome {
+        exit_for_installer(app, 250);
+        Ok(InstallOutcome {
             manual: false,
             message: Some(if needs_scheduled_relaunch {
-                "安装程序已启动，请允许管理员授权；应用即将退出，安装完成后会自动重启（约 25 秒）"
+                "安装程序已启动，旧版进程即将自动退出以解除文件占用，安装完成后会自动重启（约 25 秒）"
                     .into()
             } else {
-                "安装程序已启动，请允许管理员授权；应用即将退出，安装完成后会自动重启".into()
+                "安装程序已启动，旧版进程即将自动退出以解除文件占用，安装完成后会自动重启".into()
             }),
-        });
+            engine: "custom".into(),
+            fallback_needed: false,
+            fallback_reason: None,
+        })
     }
 
     #[cfg(target_os = "macos")]
     {
-        let _ = app;
         std::process::Command::new("open")
             .arg(&real)
             .spawn()
             .map_err(|e| format!("打开安装包失败: {e}"))?;
+        // 留出 ~1.8s 让用户看到提示并等待 Finder 挂载 DMG，随后自动退出旧进程与 Node 服务，
+        // 避免拖入「应用程序」覆盖时被系统提示“DartBin Pi 正在使用中”。
+        exit_for_installer(app, 1800);
         return Ok(InstallOutcome {
             manual: true,
-            message: Some("已打开安装包，请将 DartBin Pi 拖入「应用程序」完成覆盖更新".into()),
+            message: Some(
+                "已打开安装包，旧版应用将在 2 秒后自动退出以解除占用，请在弹出窗口中将 DartBin Pi 拖入「应用程序」完成覆盖更新"
+                    .into(),
+            ),
+            engine: "custom".into(),
+            fallback_needed: false,
+            fallback_reason: None,
         });
     }
 

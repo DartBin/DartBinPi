@@ -10,6 +10,7 @@
     "core:default",
     "updater:default",
     "process:allow-restart",
-    "allow-pi-runtime"
+    "allow-pi-runtime",
+    "allow-app-updater"
   ]
 }

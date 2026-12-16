@@ -58,11 +58,7 @@ pub fn canonical_payload(version: &str, meta: &ManifestMeta, mut lines: Vec<Pack
     let mut out = String::with_capacity(320 + lines.len() * 160);
     out.push_str(PAYLOAD_HEADER);
     out.push('\n');
-    out.push_str(
-        version
-            .trim()
-            .trim_start_matches(|c: char| c == 'v' || c == 'V'),
-    );
+    out.push_str(version.trim().trim_start_matches(['v', 'V']));
     out.push('\n');
     out.push_str("meta\t");
     out.push_str(meta.page.trim());

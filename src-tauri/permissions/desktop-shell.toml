@@ -79,6 +79,11 @@ description = "Allows the local desktop to inspect and stage signed DartBin Pi r
 commands.allow = ["pi_runtime_status", "pi_runtime_check", "pi_runtime_install", "pi_runtime_restart"]
 
 [[permission]]
+identifier = "allow-app-updater"
+description = "Allows the packaged local UI to check, download, cancel, and install signed DartBin Pi updates."
+commands.allow = ["get_app_version", "check_update", "download_update", "cancel_update_download", "install_update"]
+
+[[permission]]
 identifier = "allow-take-pending-deep-link"
 description = "Allows the UI to drain any cold-start dartbin-pi:// deep link queued during launch."
 commands.allow = ["take_pending_deep_link"]

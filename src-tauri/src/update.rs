@@ -12,6 +12,9 @@ const DEFAULT_VERSION_URL: &str = match option_env!("DARTBIN_PI_UPDATE_MANIFEST_
     None => "https://dartbin.online/dartbin-pi/version.json",
 };
 
+/// 可选：编译期覆盖 Tauri 原生更新清单地址（默认读取 `tauri.conf.json` 的 `plugins.updater.endpoints`）。
+const DEFAULT_TAURI_UPDATER_URL: Option<&str> = option_env!("DARTBIN_PI_TAURI_UPDATER_URL");
+
 /// 找不到清单里 page 字段时的默认下载页。
 pub const DEFAULT_DOWNLOAD_PAGE: &str = "https://dartbin.online/dartbin-pi/download/";
 
@@ -36,6 +39,15 @@ pub struct UpdateInfo {
     pub page: String,
     /// 按当前系统/架构选出的安装包；无可用包时为 None。
     pub package: Option<UpdatePackage>,
+    /// 本次生效的升级引擎：`"tauri"`（原生静默更新优先）或 `"custom"`（降级为自研签名安装包）。
+    #[serde(default)]
+    pub engine: String,
+    /// 若原生检查失败并自动降级到自研更新器，携带原因摘要。
+    #[serde(default)]
+    pub fallback_reason: Option<String>,
+    /// 是否为 Windows 便携版（便携版不走原生覆盖安装）。
+    #[serde(default)]
+    pub portable: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -191,10 +203,14 @@ fn select_package(list: &[UpdatePackage]) -> Option<UpdatePackage> {
     list.iter().find(|p| p.kind != "portable").cloned()
 }
 
+fn normalize_version_str(v: &str) -> String {
+    v.trim().trim_start_matches(['v', 'V']).to_string()
+}
+
 pub(crate) fn compare_versions(a: &str, b: &str) -> Ordering {
     fn parse(v: &str) -> Vec<u32> {
         v.trim()
-            .trim_start_matches(|c: char| c == 'v' || c == 'V')
+            .trim_start_matches(['v', 'V'])
             .split('.')
             .filter_map(|s| s.trim().parse().ok())
             .collect()
@@ -220,11 +236,7 @@ pub(crate) async fn check_update_from(
     let client = build_http_client(12)?;
     let manifest = fetch_verified_manifest_from(&client, url).await?;
 
-    let latest = manifest
-        .version
-        .trim()
-        .trim_start_matches(|c: char| c == 'v' || c == 'V')
-        .to_string();
+    let latest = normalize_version_str(&manifest.version);
     let has_update = compare_versions(&latest, &current_version) == Ordering::Greater;
 
     let below_min = manifest
@@ -250,7 +262,191 @@ pub(crate) async fn check_update_from(
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_DOWNLOAD_PAGE.to_string()),
         package,
+        engine: "custom".into(),
+        fallback_reason: None,
+        portable: crate::is_portable_mode(),
     })
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct NativeCheckSummary {
+    pub(crate) version: String,
+    pub(crate) notes: Option<String>,
+}
+
+/// 合并 Tauri 原生检查结果与自研签名清单检查结果：
+/// - 优先使用 Tauri 原生升级（`engine = "tauri"`）；
+/// - 便携版、Windows MSI 安装、原生通道报错或原生无更新但自研签名清单有更新时，自动降级到 `"custom"`；
+/// - 返回 `(UpdateInfo, keep_native_handle)`。
+pub(crate) fn merge_check_results_with_policy(
+    current_version: &str,
+    portable: bool,
+    native_disabled_reason: Option<&str>,
+    native_res: Result<Option<NativeCheckSummary>, String>,
+    custom_res: Result<UpdateInfo, String>,
+) -> Result<(UpdateInfo, bool), String> {
+    if portable {
+        return custom_res.map(|mut info| {
+            info.engine = "custom".into();
+            info.portable = true;
+            info.fallback_reason = None;
+            (info, false)
+        });
+    }
+
+    if let Some(reason) = native_disabled_reason {
+        return custom_res.map(|mut info| {
+            info.portable = false;
+            if info.has_update {
+                info.engine = "custom".into();
+                info.fallback_reason = Some(reason.to_string());
+            } else {
+                info.engine = "tauri".into();
+                info.fallback_reason = None;
+            }
+            (info, false)
+        });
+    }
+
+    match (native_res, custom_res) {
+        (Ok(Some(native)), Ok(custom)) => {
+            let latest = normalize_version_str(&native.version);
+            let notes = custom
+                .notes
+                .filter(|s| !s.trim().is_empty())
+                .or(native.notes);
+            let info = UpdateInfo {
+                has_update: true,
+                mandatory: custom.mandatory,
+                latest_version: latest,
+                current_version: current_version.to_string(),
+                notes,
+                page: custom.page,
+                // 保留自研签名安装包信息：一旦原生下载/安装失败，无缝自动降级到安装包。
+                package: custom.package,
+                engine: "tauri".into(),
+                fallback_reason: None,
+                portable: false,
+            };
+            Ok((info, true))
+        }
+        (Ok(Some(native)), Err(_custom_err)) => {
+            let latest = normalize_version_str(&native.version);
+            let info = UpdateInfo {
+                has_update: true,
+                mandatory: false,
+                latest_version: latest,
+                current_version: current_version.to_string(),
+                notes: native.notes,
+                page: DEFAULT_DOWNLOAD_PAGE.to_string(),
+                package: None,
+                engine: "tauri".into(),
+                fallback_reason: None,
+                portable: false,
+            };
+            Ok((info, true))
+        }
+        (Ok(None), Ok(mut custom)) => {
+            if custom.has_update {
+                custom.engine = "custom".into();
+                custom.fallback_reason =
+                    Some("原生更新通道暂未同步到最新版本，已自动切换为签名安装包通道".into());
+                custom.portable = false;
+                Ok((custom, false))
+            } else {
+                custom.engine = "tauri".into();
+                custom.fallback_reason = None;
+                custom.portable = false;
+                Ok((custom, false))
+            }
+        }
+        (Ok(None), Err(_custom_err)) => Ok((
+            UpdateInfo {
+                has_update: false,
+                mandatory: false,
+                latest_version: current_version.to_string(),
+                current_version: current_version.to_string(),
+                notes: None,
+                page: DEFAULT_DOWNLOAD_PAGE.to_string(),
+                package: None,
+                engine: "tauri".into(),
+                fallback_reason: None,
+                portable: false,
+            },
+            false,
+        )),
+        (Err(native_err), Ok(mut custom)) => {
+            custom.engine = "custom".into();
+            custom.fallback_reason = Some(native_err);
+            custom.portable = false;
+            Ok((custom, false))
+        }
+        (Err(native_err), Err(custom_err)) => Err(format!(
+            "检查更新失败（原生通道：{native_err}；降级通道：{custom_err}）"
+        )),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn merge_check_results(
+    current_version: &str,
+    portable: bool,
+    native_res: Result<Option<NativeCheckSummary>, String>,
+    custom_res: Result<UpdateInfo, String>,
+) -> Result<(UpdateInfo, bool), String> {
+    merge_check_results_with_policy(current_version, portable, None, native_res, custom_res)
+}
+
+async fn try_check_tauri_native(
+    app: &tauri::AppHandle,
+    current_version: &str,
+) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    use tauri::Manager;
+    use tauri_plugin_updater::UpdaterExt;
+
+    if !app
+        .try_state::<crate::TauriUpdaterAvailable>()
+        .is_some_and(|s| s.0)
+    {
+        return Err("原生更新插件未启用".into());
+    }
+
+    let current_owned = current_version.to_string();
+    let mut builder = app
+        .updater_builder()
+        .timeout(Duration::from_secs(12))
+        .version_comparator(move |_pkg_ver, remote| {
+            compare_versions(&remote.version.to_string(), &current_owned) == Ordering::Greater
+        });
+
+    #[cfg(target_os = "windows")]
+    {
+        let handle = app.clone();
+        builder = builder.on_before_exit(move || {
+            if let Some(server) = handle.try_state::<crate::DesktopServer>() {
+                server.stop_for_restart();
+            }
+        });
+    }
+
+    if let Some(raw_url) = DEFAULT_TAURI_UPDATER_URL
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let parsed =
+            tauri::Url::parse(raw_url).map_err(|e| format!("无效的原生更新地址: {e}"))?;
+        builder = builder
+            .endpoints(vec![parsed])
+            .map_err(|e| format!("配置原生更新地址失败: {e}"))?;
+    }
+
+    let updater = builder
+        .build()
+        .map_err(|e| format!("初始化原生更新器失败: {e}"))?;
+    updater
+        .check()
+        .await
+        .map_err(|e| format!("原生更新检查失败: {e}"))
 }
 
 #[tauri::command]
@@ -259,12 +455,84 @@ pub fn get_app_version() -> String {
 }
 
 #[tauri::command]
-pub async fn check_update(current_version: Option<String>) -> Result<UpdateInfo, String> {
+pub async fn check_update(
+    app: tauri::AppHandle,
+    upgrade_state: tauri::State<'_, crate::upgrade::UpgradeState>,
+    current_version: Option<String>,
+) -> Result<UpdateInfo, String> {
     let current = current_version
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
-    check_update_from(DEFAULT_VERSION_URL, current).await
+    let portable = crate::is_portable_mode();
+    let native_disabled_reason: Option<&'static str> =
+        if cfg!(target_os = "windows") && !portable && !windows_installed_by_nsis() {
+            Some("检测到当前通过 MSI 安装，已自动使用签名 MSI 安装包通道更新")
+        } else {
+            None
+        };
+
+    let (native_raw, custom_res) = if portable || native_disabled_reason.is_some() {
+        (
+            Ok(None),
+            check_update_from(DEFAULT_VERSION_URL, current.clone()).await,
+        )
+    } else {
+        tokio::join!(
+            try_check_tauri_native(&app, &current),
+            check_update_from(DEFAULT_VERSION_URL, current.clone()),
+        )
+    };
+
+    let (native_handle, native_summary) = match native_raw {
+        Ok(Some(update)) => {
+            let summary = NativeCheckSummary {
+                version: update.version.clone(),
+                notes: update.body.clone(),
+            };
+            (Some(update), Ok(Some(summary)))
+        }
+        Ok(None) => (None, Ok(None)),
+        Err(err) => (None, Err(err)),
+    };
+
+    let merged = merge_check_results_with_policy(
+        &current,
+        portable,
+        native_disabled_reason,
+        native_summary,
+        custom_res,
+    );
+    match merged {
+        Ok((info, keep_native)) => {
+            if keep_native {
+                upgrade_state.set_native_update(native_handle).await;
+            } else {
+                upgrade_state.set_native_update(None).await;
+            }
+            crate::logging::desktop_log(
+                &app,
+                &format!(
+                    "check_update ok engine={} current={} latest={} has_update={} mandatory={} fallback={:?}",
+                    info.engine,
+                    info.current_version,
+                    info.latest_version,
+                    info.has_update,
+                    info.mandatory,
+                    info.fallback_reason
+                ),
+            );
+            Ok(info)
+        }
+        Err(err) => {
+            upgrade_state.set_native_update(None).await;
+            crate::logging::desktop_log(
+                &app,
+                &format!("check_update failed current={current}: {err}"),
+            );
+            Err(err)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -379,5 +647,169 @@ mod tests {
             .expect_err("tampered manifest must fail verification");
         server.await.ok();
         assert!(err.contains("验签失败"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn updater_commands_are_permitted_in_remote_capability() {
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let perms = std::fs::read_to_string(manifest_dir.join("permissions/desktop-shell.toml"))
+            .expect("read desktop-shell.toml");
+        let cap = std::fs::read_to_string(manifest_dir.join("capabilities/desktop-updater.json"))
+            .expect("read desktop-updater.json");
+
+        assert!(
+            cap.contains("\"allow-app-updater\""),
+            "desktop-updater.json must grant allow-app-updater for remote 127.0.0.1 webview"
+        );
+        for cmd in [
+            "get_app_version",
+            "check_update",
+            "download_update",
+            "cancel_update_download",
+            "install_update",
+        ] {
+            assert!(
+                perms.contains(&format!("\"{cmd}\"")),
+                "desktop-shell.toml must allow updater command `{cmd}`"
+            );
+        }
+    }
+
+    fn dummy_custom_info(has_update: bool, latest: &str) -> UpdateInfo {
+        UpdateInfo {
+            has_update,
+            mandatory: false,
+            latest_version: latest.into(),
+            current_version: "0.1.1".into(),
+            notes: Some("自定义中文更新日志".into()),
+            page: DEFAULT_DOWNLOAD_PAGE.into(),
+            package: Some(UpdatePackage {
+                kind: "dmg".into(),
+                url: "https://dartbin.online/dartbin-pi/download/macos-arm64.dmg".into(),
+                size: 50_000_000,
+                sha256: "abc123".into(),
+            }),
+            engine: "custom".into(),
+            fallback_reason: None,
+            portable: false,
+        }
+    }
+
+    #[test]
+    fn merge_prefers_tauri_native_and_preserves_custom_fallback_package() {
+        let (info, keep_native) = merge_check_results(
+            "0.1.1",
+            false,
+            Ok(Some(NativeCheckSummary {
+                version: "0.1.2".into(),
+                notes: Some("Native notes".into()),
+            })),
+            Ok(dummy_custom_info(true, "0.1.2")),
+        )
+        .expect("merge succeeds");
+        assert!(keep_native);
+        assert_eq!(info.engine, "tauri");
+        assert!(info.has_update);
+        assert_eq!(info.latest_version, "0.1.2");
+        assert_eq!(info.notes.as_deref(), Some("自定义中文更新日志"));
+        assert!(info.package.is_some(), "must keep fallback package for mid-download/install downgrade");
+        assert!(info.fallback_reason.is_none());
+    }
+
+    #[test]
+    fn merge_falls_back_to_custom_when_tauri_native_fails() {
+        let (info, keep_native) = merge_check_results(
+            "0.1.1",
+            false,
+            Err("endpoint 503".into()),
+            Ok(dummy_custom_info(true, "0.1.2")),
+        )
+        .expect("fallback to custom must succeed");
+        assert!(!keep_native);
+        assert_eq!(info.engine, "custom");
+        assert!(info.has_update);
+        assert_eq!(info.fallback_reason.as_deref(), Some("endpoint 503"));
+    }
+
+    #[test]
+    fn merge_falls_back_to_custom_when_native_has_no_update_but_custom_does() {
+        let (info, keep_native) = merge_check_results(
+            "0.1.1",
+            false,
+            Ok(None),
+            Ok(dummy_custom_info(true, "0.1.2")),
+        )
+        .expect("fallback when native lags");
+        assert!(!keep_native);
+        assert_eq!(info.engine, "custom");
+        assert!(info.has_update);
+        assert!(info.fallback_reason.is_some());
+    }
+
+    #[test]
+    fn merge_forces_custom_engine_in_portable_mode() {
+        let (info, keep_native) = merge_check_results(
+            "0.1.1",
+            true,
+            Ok(Some(NativeCheckSummary {
+                version: "0.1.2".into(),
+                notes: None,
+            })),
+            Ok(dummy_custom_info(true, "0.1.2")),
+        )
+        .expect("portable uses custom");
+        assert!(!keep_native);
+        assert_eq!(info.engine, "custom");
+        assert!(info.portable);
+    }
+
+    #[test]
+    fn merge_forces_custom_msi_when_windows_not_installed_by_nsis() {
+        let (info, keep_native) = merge_check_results_with_policy(
+            "0.1.1",
+            false,
+            Some("检测到当前通过 MSI 安装，已自动使用签名 MSI 安装包通道更新"),
+            Ok(None),
+            Ok(dummy_custom_info(true, "0.1.2")),
+        )
+        .expect("MSI install uses custom installer channel");
+        assert!(!keep_native);
+        assert_eq!(info.engine, "custom");
+        assert!(!info.portable);
+        assert!(info
+            .fallback_reason
+            .as_deref()
+            .is_some_and(|r| r.contains("MSI")));
+    }
+
+    #[test]
+    fn merge_errors_when_both_native_and_custom_fail() {
+        let err = merge_check_results(
+            "0.1.1",
+            false,
+            Err("native down".into()),
+            Err("custom down".into()),
+        )
+        .expect_err("both failing must return error");
+        assert!(err.contains("native down"));
+        assert!(err.contains("custom down"));
+    }
+
+    #[tokio::test]
+    #[ignore = "live network check against https://dartbin.online/dartbin-pi/version.json"]
+    async fn live_manifest_check_verifies_production_endpoint() {
+        let info = check_update_from(DEFAULT_VERSION_URL, "0.1.0".into())
+            .await
+            .expect("live production version.json should fetch and pass ed25519 verification");
+        eprintln!("live check_update_from result: {info:#?}");
+        assert!(
+            !info.latest_version.is_empty(),
+            "latest_version must be populated"
+        );
+        assert!(
+            info.package.is_some(),
+            "current platform ({}) must have a package in live version.json",
+            platform_key()
+        );
     }
 }

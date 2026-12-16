@@ -42765,10 +42765,10 @@ index c66d2b70..027f3460 100644
  }
 diff --git a/components/AppUpdatesSection.tsx b/components/AppUpdatesSection.tsx
 new file mode 100644
-index 00000000..7c6938f9
+index 00000000..61d03deb
 --- /dev/null
 +++ b/components/AppUpdatesSection.tsx
-@@ -0,0 +1,536 @@
+@@ -0,0 +1,537 @@
 +"use client";
 +
 +import { useCallback, useEffect, useState } from "react";
@@ -42870,6 +42870,7 @@ index 00000000..7c6938f9
 +  const {
 +    status,
 +    info,
++    engine,
 +    progress,
 +    error,
 +    manualMessage,
@@ -43175,7 +43176,7 @@ index 00000000..7c6938f9
 +              {updateAvailable && (
 +                <span className="settings-update-badge">{t("appSettings.upgradeAvailable")}</span>
 +              )}
-+              {info?.package?.size ? (
++              {updateAvailable && info?.package?.size ? (
 +                <span style={{ marginLeft: 6, opacity: 0.7, fontSize: 12 }}>
 +                  ({formatBytes(info.package.size)})
 +                </span>
@@ -43210,7 +43211,7 @@ index 00000000..7c6938f9
 +                variant="primary"
 +                onClick={() => {
 +                  openModal();
-+                  if (info?.package?.url) void startDownload();
++                  if (info?.package?.url || engine === "tauri") void startDownload();
 +                }}
 +              >
 +                {isZh ? "立即更新" : "Update Now"}
@@ -52562,10 +52563,10 @@ index 00000000..e97219c5
 +}
 diff --git a/components/dartbin/UpdateModal.tsx b/components/dartbin/UpdateModal.tsx
 new file mode 100644
-index 00000000..ecbcb653
+index 00000000..986d5a89
 --- /dev/null
 +++ b/components/dartbin/UpdateModal.tsx
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,231 @@
 +"use client";
 +
 +import { useEffect } from "react";
@@ -52590,6 +52591,8 @@ index 00000000..ecbcb653
 +  const {
 +    status,
 +    info,
++    engine,
++    fallbackReason,
 +    modalOpen,
 +    progress,
 +    downloaded,
@@ -52597,6 +52600,7 @@ index 00000000..ecbcb653
 +    speed,
 +    error,
 +    manualMessage,
++    installMessage,
 +    startDownload,
 +    cancelDownload,
 +    installUpdate,
@@ -52628,7 +52632,8 @@ index 00000000..ecbcb653
 +  const mandatory = Boolean(info.mandatory);
 +  const canDismiss = !mandatory && status !== "downloading" && status !== "installing";
 +  const downloadPage = info.page || DOWNLOAD_PAGE_FALLBACK;
-+  const hasPackage = Boolean(info.package?.url);
++  const isNativeEngine = engine === "tauri";
++  const canDownload = Boolean(info.package?.url || isNativeEngine);
 +
 +  const title = mandatory
 +    ? (isZh ? `需要更新 ${PRODUCT_NAME}` : `Update Required for ${PRODUCT_NAME}`)
@@ -52657,6 +52662,11 @@ index 00000000..ecbcb653
 +              <span aria-hidden="true">→</span>
 +              <strong>v{info.latest}</strong>
 +              {info.package?.size ? <span>({formatBytes(info.package.size)})</span> : null}
++              <span className="dartbin-update-badge">
++                {isNativeEngine
++                  ? (isZh ? "原生原地更新" : "In-place update")
++                  : (isZh ? "签名安装包" : "Signed installer")}
++              </span>
 +              {mandatory && (
 +                <span className="dartbin-update-badge is-mandatory">
 +                  {isZh ? "必须更新" : "Required"}
@@ -52697,17 +52707,29 @@ index 00000000..ecbcb653
 +          </div>
 +        )}
 +
-+        {status === "ready" && (
++        {fallbackReason && !error && (
 +          <p className="dartbin-update-message" role="status">
 +            {isZh
-+              ? "安装包已下载并完成 SHA-256 完整性校验，点击下方按钮立即安装。"
-+              : "Installer downloaded and SHA-256 verified. Click below to install."}
++              ? "原生静默更新暂不可用，已自动降级为签名安装包更新方式。"
++              : "Native in-place update unavailable; automatically switched to the signed installer fallback."}
++          </p>
++        )}
++
++        {status === "ready" && (
++          <p className="dartbin-update-message" role="status">
++            {isNativeEngine
++              ? (isZh
++                  ? "更新包已下载并完成签名校验，点击下方按钮立即原地安装并自动重启。"
++                  : "Update downloaded and signature verified. Click below to install in-place and restart.")
++              : (isZh
++                  ? "安装包已下载并完成 SHA-256 完整性校验，点击下方按钮立即安装。"
++                  : "Installer downloaded and SHA-256 verified. Click below to install.")}
 +          </p>
 +        )}
 +
 +        {status === "installing" && (
 +          <p className="dartbin-update-message" role="status">
-+            {isZh ? "正在启动安装程序…" : "Launching installer…"}
++            {installMessage || (isZh ? "正在安装更新…" : "Installing update…")}
 +          </p>
 +        )}
 +
@@ -52749,11 +52771,13 @@ index 00000000..ecbcb653
 +
 +                {status === "ready" && (
 +                  <ConfigButton variant="primary" onClick={() => void installUpdate()}>
-+                    {isZh ? "立即安装" : "Install Now"}
++                    {isNativeEngine
++                      ? (isZh ? "立即安装并重启" : "Install & Restart")
++                      : (isZh ? "立即安装" : "Install Now")}
 +                  </ConfigButton>
 +                )}
 +
-+                {(status === "available" || status === "error") && hasPackage && (
++                {(status === "available" || status === "error") && canDownload && (
 +                  <ConfigButton variant="primary" onClick={() => void startDownload()}>
 +                    {status === "error"
 +                      ? (isZh ? "重试下载" : "Retry Download")
@@ -62530,16 +62554,17 @@ index 00000000..72cc1f93
 +}
 diff --git a/lib/dartbin/app-updater.test.mjs b/lib/dartbin/app-updater.test.mjs
 new file mode 100644
-index 00000000..a95e6569
+index 00000000..d0e91df1
 --- /dev/null
 +++ b/lib/dartbin/app-updater.test.mjs
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,431 @@
 +import assert from "node:assert/strict";
 +import test from "node:test";
 +import {
 +  createAppUpdaterStore,
 +  extractFilenameFromUrl,
 +  formatBytes,
++  normalizeUpdateCheckResult,
 +  PENDING_UPDATE_STORAGE_KEY,
 +} from "./app-updater.ts";
 +
@@ -62561,7 +62586,31 @@ index 00000000..a95e6569
 +  assert.equal(formatBytes(1536), "1.5 KB");
 +});
 +
-+test("checkUpdate opens modal on update and supports download, progress, and install", async () => {
++test("normalizeUpdateCheckResult maps exact Rust UpdateInfo wire fields", () => {
++  const normalized = normalizeUpdateCheckResult(
++    {
++      has_update: true,
++      mandatory: false,
++      current_version: "0.1.0",
++      latest_version: "0.1.1",
++      notes: "Release notes",
++      page: "https://dartbin.online/dartbin-pi/download/",
++      package: {
++        kind: "dmg",
++        url: "https://dartbin.online/dartbin-pi/download/macos-arm64.dmg",
++        size: 54251984,
++        sha256: "deadbeef",
++      },
++    },
++    "0.1.0",
++  );
++  assert.equal(normalized.current, "0.1.0");
++  assert.equal(normalized.latest, "0.1.1");
++  assert.equal(normalized.package?.kind, "dmg");
++  assert.equal(normalized.error, null);
++});
++
++test("checkUpdate opens modal on Rust UpdateInfo and matches download_update / install_update IPC args", async () => {
 +  const storage = makeMemoryStorage();
 +  let progressCb = null;
 +  let unlistenCount = 0;
@@ -62581,30 +62630,33 @@ index 00000000..a95e6569
 +        assert.equal(args.currentVersion, "0.1.0");
 +        return {
 +          has_update: true,
-+          current: "0.1.0",
-+          latest: "0.2.0",
++          current_version: "0.1.0",
++          latest_version: "0.2.0",
 +          mandatory: false,
 +          notes: "Bug fixes",
 +          page: "https://dartbin.online/dartbin-pi/download/",
 +          package: {
++            kind: "nsis",
 +            url: "https://dartbin.online/dartbin-pi/download/windows-x64-setup.exe",
 +            size: 1000,
 +            sha256: "abc123",
-+            installer: "nsis",
 +          },
-+          error: null,
 +        };
 +      }
 +      if (cmd === "download_update") {
++        // Must match src-tauri/src/upgrade.rs::download_update(url, sha256, filename)
++        assert.equal(args.url, "https://dartbin.online/dartbin-pi/download/windows-x64-setup.exe");
 +        assert.equal(args.filename, "windows-x64-setup.exe");
-+        assert.equal(args.expectedSha256, "abc123");
-+        progressCb?.({ downloaded: 500, total: 1000, speed: 250 });
++        assert.equal(args.sha256, "abc123");
++        progressCb?.({ downloaded: 500, total: 1000, percent: 50, attempt: 1 });
 +        assert.equal(store.getSnapshot().progress, 50);
 +        return "/tmp/windows-x64-setup.exe";
 +      }
 +      if (cmd === "install_update") {
-+        assert.equal(args.filePath, "/tmp/windows-x64-setup.exe");
-+        return { launched: true, manual: false, message: "ok" };
++        // Must match src-tauri/src/upgrade.rs::install_update(path, kind)
++        assert.equal(args.path, "/tmp/windows-x64-setup.exe");
++        assert.equal(args.kind, "nsis");
++        return { manual: false, message: "ok" };
 +      }
 +      throw new Error(`unexpected cmd: ${cmd}`);
 +    },
@@ -62613,6 +62665,8 @@ index 00000000..a95e6569
 +  await store.checkUpdate(false);
 +  assert.equal(store.getSnapshot().status, "available");
 +  assert.equal(store.getSnapshot().modalOpen, true);
++  assert.equal(store.getSnapshot().info?.current, "0.1.0");
++  assert.equal(store.getSnapshot().info?.latest, "0.2.0");
 +
 +  await store.startDownload();
 +  assert.equal(store.getSnapshot().status, "ready");
@@ -62632,13 +62686,12 @@ index 00000000..a95e6569
 +    listenProgress: async () => () => {},
 +    invoke: async () => ({
 +      has_update: true,
-+      current: "0.1.0",
-+      latest: "0.3.0",
++      current_version: "0.1.0",
++      latest_version: "0.3.0",
 +      mandatory: true,
 +      notes: "Security fix",
 +      page: "https://dartbin.online/dartbin-pi/download/",
 +      package: null,
-+      error: null,
 +    }),
 +  });
 +
@@ -62659,13 +62712,12 @@ index 00000000..a95e6569
 +    listenProgress: async () => () => {},
 +    invoke: async () => ({
 +      has_update: true,
-+      current: "0.1.0",
-+      latest: "0.2.0",
++      current_version: "0.1.0",
++      latest_version: "0.2.0",
 +      mandatory: false,
-+      notes: "",
++      notes: null,
 +      page: "https://dartbin.online/dartbin-pi/download/",
 +      package: null,
-+      error: null,
 +    }),
 +  });
 +
@@ -62683,22 +62735,23 @@ index 00000000..a95e6569
 +    currentVersion: () => "0.1.0",
 +    storage,
 +    listenProgress: async () => () => {},
-+    invoke: async (cmd) => {
++    invoke: async (cmd, args) => {
 +      if (cmd === "check_update") {
 +        return {
 +          has_update: true,
-+          current: "0.1.0",
-+          latest: "0.2.0",
++          current_version: "0.1.0",
++          latest_version: "0.2.0",
 +          mandatory: false,
 +          notes: "",
 +          page: "https://dartbin.online/dartbin-pi/download/",
-+          package: { url: "https://dartbin.online/dartbin-pi/download/macos-arm64.dmg", size: 500, sha256: "fff", installer: "dmg" },
-+          error: null,
++          package: { kind: "dmg", url: "https://dartbin.online/dartbin-pi/download/macos-arm64.dmg", size: 500, sha256: "fff" },
 +        };
 +      }
 +      if (cmd === "download_update") return "/tmp/macos-arm64.dmg";
 +      if (cmd === "install_update") {
-+        return { launched: true, manual: true, message: "Drag DartBin Pi to Applications." };
++        assert.equal(args.path, "/tmp/macos-arm64.dmg");
++        assert.equal(args.kind, "dmg");
++        return { manual: true, message: "已打开安装包，请将 DartBin Pi 拖入「应用程序」完成覆盖更新" };
 +      }
 +      throw new Error(`unexpected cmd: ${cmd}`);
 +    },
@@ -62708,52 +62761,271 @@ index 00000000..a95e6569
 +  await store.startDownload();
 +  await store.installUpdate();
 +  assert.equal(store.getSnapshot().status, "manual");
-+  assert.match(store.getSnapshot().manualMessage, /Applications/);
++  assert.match(store.getSnapshot().manualMessage, /应用程序/);
 +  assert.equal(storage.getItem(PENDING_UPDATE_STORAGE_KEY), null);
 +});
 +
-+test("download cancellation returns gracefully to available state without error", async () => {
++test("Chinese and English download cancellation errors return gracefully to available state", async () => {
++  for (const cancelMsg of ["已取消下载", "Download cancelled"]) {
++    const store = createAppUpdaterStore({
++      isDesktop: () => true,
++      currentVersion: () => "0.1.0",
++      storage: makeMemoryStorage(),
++      listenProgress: async () => () => {},
++      invoke: async (cmd) => {
++        if (cmd === "check_update") {
++          return {
++            has_update: true,
++            current_version: "0.1.0",
++            latest_version: "0.2.0",
++            mandatory: false,
++            notes: "",
++            page: "https://dartbin.online/dartbin-pi/download/",
++            package: { kind: "dmg", url: "https://dartbin.online/dartbin-pi/download/macos-arm64.dmg", size: 500, sha256: "fff" },
++          };
++        }
++        if (cmd === "download_update") {
++          throw new Error(cancelMsg);
++        }
++        return undefined;
++      },
++    });
++
++    await store.checkUpdate(true);
++    await store.startDownload();
++    assert.equal(store.getSnapshot().status, "available");
++    assert.equal(store.getSnapshot().error, null);
++  }
++});
++
++test("runStartupCheckOnce is skipped when user already triggered a manual check", async () => {
++  let checkCalls = 0;
 +  const store = createAppUpdaterStore({
 +    isDesktop: () => true,
-+    currentVersion: () => "0.1.0",
++    currentVersion: () => "0.1.1",
 +    storage: makeMemoryStorage(),
 +    listenProgress: async () => () => {},
 +    invoke: async (cmd) => {
 +      if (cmd === "check_update") {
++        checkCalls += 1;
 +        return {
-+          has_update: true,
-+          current: "0.1.0",
-+          latest: "0.2.0",
++          has_update: false,
++          current_version: "0.1.1",
++          latest_version: "0.1.1",
 +          mandatory: false,
-+          notes: "",
++          notes: null,
 +          page: "https://dartbin.online/dartbin-pi/download/",
-+          package: { url: "https://dartbin.online/dartbin-pi/download/macos-arm64.dmg", size: 500, sha256: "fff", installer: "dmg" },
-+          error: null,
++          package: null,
 +        };
-+      }
-+      if (cmd === "download_update") {
-+        throw new Error("Download cancelled");
 +      }
 +      return undefined;
 +    },
 +  });
 +
 +  await store.checkUpdate(true);
-+  await store.startDownload();
++  assert.equal(store.getSnapshot().status, "up-to-date");
++  store.runStartupCheckOnce();
++  await Promise.resolve();
++  assert.equal(checkCalls, 1);
++});
++
++test("Tauri native update happy path works even without custom fallback package and shows restart message", async () => {
++  const storage = makeMemoryStorage();
++  const store = createAppUpdaterStore({
++    isDesktop: () => true,
++    currentVersion: () => "0.1.1",
++    storage,
++    listenProgress: async () => () => {},
++    invoke: async (cmd, args) => {
++      if (cmd === "check_update") {
++        return {
++          has_update: true,
++          current_version: "0.1.1",
++          latest_version: "0.1.2",
++          mandatory: false,
++          notes: "Native update notes",
++          page: "https://dartbin.online/dartbin-pi/download/",
++          package: null,
++          engine: "tauri",
++          fallback_reason: null,
++          portable: false,
++        };
++      }
++      if (cmd === "download_update") {
++        assert.equal(args.url, "");
++        return { path: "tauri-native", engine: "tauri", fallback_reason: null };
++      }
++      if (cmd === "install_update") {
++        assert.equal(args.path, "tauri-native");
++        return {
++          manual: false,
++          message: "原生更新安装完成，正在自动重启应用…",
++          engine: "tauri",
++          fallback_needed: false,
++          fallback_reason: null,
++        };
++      }
++      throw new Error(`unexpected cmd: ${cmd}`);
++    },
++  });
++
++  await store.checkUpdate(true);
++  assert.equal(store.getSnapshot().engine, "tauri");
 +  assert.equal(store.getSnapshot().status, "available");
-+  assert.equal(store.getSnapshot().error, null);
++
++  await store.startDownload();
++  assert.equal(store.getSnapshot().status, "ready");
++  assert.equal(store.getSnapshot().engine, "tauri");
++  assert.equal(store.getSnapshot().filePath, "tauri-native");
++
++  await store.installUpdate();
++  assert.equal(store.getSnapshot().status, "installing");
++  assert.match(store.getSnapshot().installMessage, /重启/);
++});
++
++test("native download and install failures automatically degrade to custom installer", async () => {
++  // Case A: Rust degrades mid-download inside download_update
++  {
++    const store = createAppUpdaterStore({
++      isDesktop: () => true,
++      currentVersion: () => "0.1.1",
++      storage: makeMemoryStorage(),
++      listenProgress: async () => () => {},
++      invoke: async (cmd) => {
++        if (cmd === "check_update") {
++          return {
++            has_update: true,
++            current_version: "0.1.1",
++            latest_version: "0.1.2",
++            mandatory: false,
++            notes: "Notes",
++            page: "https://dartbin.online/dartbin-pi/download/",
++            package: { kind: "dmg", url: "https://example.com/macos-arm64.dmg", size: 1000, sha256: "abc" },
++            engine: "tauri",
++            fallback_reason: null,
++          };
++        }
++        if (cmd === "download_update") {
++          return { path: "/tmp/macos-arm64.dmg", engine: "custom", fallback_reason: "minisign mismatch" };
++        }
++        throw new Error(`unexpected cmd: ${cmd}`);
++      },
++    });
++
++    await store.checkUpdate(true);
++    assert.equal(store.getSnapshot().engine, "tauri");
++    await store.startDownload();
++    assert.equal(store.getSnapshot().status, "ready");
++    assert.equal(store.getSnapshot().engine, "custom");
++    assert.equal(store.getSnapshot().fallbackReason, "minisign mismatch");
++    assert.equal(store.getSnapshot().filePath, "/tmp/macos-arm64.dmg");
++  }
++
++  // Case B: Native install returns fallback_needed=true -> store automatically re-downloads custom package
++  {
++    let downloadCalls = 0;
++    const store = createAppUpdaterStore({
++      isDesktop: () => true,
++      currentVersion: () => "0.1.1",
++      storage: makeMemoryStorage(),
++      listenProgress: async () => () => {},
++      invoke: async (cmd, args) => {
++        if (cmd === "check_update") {
++          return {
++            has_update: true,
++            current_version: "0.1.1",
++            latest_version: "0.1.2",
++            mandatory: false,
++            notes: "Notes",
++            page: "https://dartbin.online/dartbin-pi/download/",
++            package: { kind: "dmg", url: "https://example.com/macos-arm64.dmg", size: 1000, sha256: "abc" },
++            engine: "tauri",
++            fallback_reason: null,
++          };
++        }
++        if (cmd === "download_update") {
++          downloadCalls += 1;
++          if (downloadCalls === 1) {
++            return { path: "tauri-native", engine: "tauri", fallback_reason: null };
++          }
++          return { path: "/tmp/macos-arm64.dmg", engine: "custom", fallback_reason: null };
++        }
++        if (cmd === "install_update") {
++          if (args.path === "tauri-native") {
++            return {
++              manual: false,
++              message: null,
++              engine: "tauri",
++              fallback_needed: true,
++              fallback_reason: "Permission denied on /Applications",
++            };
++          }
++          return {
++            manual: true,
++            message: "已打开安装包",
++            engine: "custom",
++            fallback_needed: false,
++            fallback_reason: null,
++          };
++        }
++        throw new Error(`unexpected cmd: ${cmd}`);
++      },
++    });
++
++    await store.checkUpdate(true);
++    await store.startDownload();
++    assert.equal(store.getSnapshot().filePath, "tauri-native");
++
++    // Native install triggers automatic fallback download!
++    await store.installUpdate();
++    assert.equal(downloadCalls, 2);
++    assert.equal(store.getSnapshot().engine, "custom");
++    assert.equal(store.getSnapshot().status, "ready");
++    assert.equal(store.getSnapshot().filePath, "/tmp/macos-arm64.dmg");
++    assert.match(store.getSnapshot().fallbackReason, /Permission denied/);
++
++    // Second install opens the custom verified DMG!
++    await store.installUpdate();
++    assert.equal(store.getSnapshot().status, "manual");
++  }
 +});
 diff --git a/lib/dartbin/app-updater.ts b/lib/dartbin/app-updater.ts
 new file mode 100644
-index 00000000..b632e25b
+index 00000000..86c314ff
 --- /dev/null
 +++ b/lib/dartbin/app-updater.ts
-@@ -0,0 +1,401 @@
+@@ -0,0 +1,578 @@
++export type UpdaterEngine = "tauri" | "custom";
++
 +export interface UpdatePackage {
++  kind: string;
 +  url: string;
 +  size: number;
 +  sha256: string;
 +  installer?: string;
++}
++
++/** Raw JSON returned by Rust `update::check_update` (`UpdateInfo`). */
++export interface RawUpdateCheckResponse {
++  has_update: boolean;
++  mandatory?: boolean;
++  latest_version?: string;
++  current_version?: string;
++  latest?: string;
++  current?: string;
++  notes?: string | null;
++  page?: string | null;
++  package?: {
++    kind?: string;
++    installer?: string;
++    url: string;
++    size?: number;
++    sha256: string;
++  } | null;
++  engine?: string | null;
++  fallback_reason?: string | null;
++  portable?: boolean;
++  error?: string | null;
 +}
 +
 +export interface UpdateCheckResult {
@@ -62764,19 +63036,38 @@ index 00000000..b632e25b
 +  notes: string;
 +  page: string;
 +  package: UpdatePackage | null;
++  engine: UpdaterEngine;
++  fallbackReason: string | null;
++  portable: boolean;
 +  error: string | null;
 +}
 +
++/** Matches Rust `upgrade::ProgressPayload` (`{ downloaded, total, percent, attempt }`). */
 +export interface DownloadProgressEvent {
 +  downloaded: number;
 +  total: number;
-+  speed: number;
++  percent?: number;
++  attempt?: number;
++  speed?: number;
 +}
 +
++/** Matches Rust `upgrade::DownloadOutcome` (or legacy raw string path). */
++export type RawDownloadResponse =
++  | string
++  | {
++      path: string;
++      engine?: string | null;
++      fallback_reason?: string | null;
++    };
++
++/** Matches Rust `upgrade::InstallOutcome`. */
 +export interface InstallResult {
-+  launched: boolean;
++  launched?: boolean;
 +  manual: boolean;
-+  message: string;
++  message?: string | null;
++  engine?: string | null;
++  fallback_needed?: boolean;
++  fallback_reason?: string | null;
 +}
 +
 +export type UpdaterStatus =
@@ -62793,6 +63084,8 @@ index 00000000..b632e25b
 +export interface UpdaterSnapshot {
 +  status: UpdaterStatus;
 +  info: UpdateCheckResult | null;
++  engine: UpdaterEngine | null;
++  fallbackReason: string | null;
 +  modalOpen: boolean;
 +  progress: number;
 +  downloaded: number;
@@ -62801,6 +63094,7 @@ index 00000000..b632e25b
 +  filePath: string | null;
 +  error: string | null;
 +  manualMessage: string | null;
++  installMessage: string | null;
 +  lastCheckedAt: number | null;
 +}
 +
@@ -62819,6 +63113,41 @@ index 00000000..b632e25b
 +    setItem: (key: string, value: string) => void;
 +    removeItem: (key: string) => void;
 +  } | null;
++}
++
++function normalizeEngine(raw?: string | null): UpdaterEngine {
++  return raw === "tauri" ? "tauri" : "custom";
++}
++
++export function normalizeUpdateCheckResult(
++  raw: RawUpdateCheckResponse,
++  fallbackCurrent: string,
++): UpdateCheckResult {
++  const pkg = raw.package
++    ? {
++        kind: raw.package.kind ?? raw.package.installer ?? "",
++        url: raw.package.url,
++        size: Number(raw.package.size ?? 0),
++        sha256: raw.package.sha256,
++        ...(raw.package.installer ? { installer: raw.package.installer } : {}),
++      }
++    : null;
++  return {
++    has_update: Boolean(raw.has_update),
++    current: (raw.current_version ?? raw.current ?? fallbackCurrent).trim(),
++    latest: (raw.latest_version ?? raw.latest ?? "").trim(),
++    mandatory: Boolean(raw.mandatory),
++    notes: typeof raw.notes === "string" ? raw.notes : "",
++    page: typeof raw.page === "string" && raw.page.trim() ? raw.page.trim() : DOWNLOAD_PAGE_FALLBACK,
++    package: pkg,
++    engine: normalizeEngine(raw.engine),
++    fallbackReason:
++      typeof raw.fallback_reason === "string" && raw.fallback_reason.trim()
++        ? raw.fallback_reason.trim()
++        : null,
++    portable: Boolean(raw.portable),
++    error: typeof raw.error === "string" && raw.error.trim() ? raw.error : null,
++  };
 +}
 +
 +export function extractFilenameFromUrl(url: string, fallbackVersion: string): string {
@@ -62849,6 +63178,8 @@ index 00000000..b632e25b
 +  return {
 +    status: "idle",
 +    info: null,
++    engine: null,
++    fallbackReason: null,
 +    modalOpen: false,
 +    progress: 0,
 +    downloaded: 0,
@@ -62857,6 +63188,7 @@ index 00000000..b632e25b
 +    filePath: null,
 +    error: null,
 +    manualMessage: null,
++    installMessage: null,
 +    lastCheckedAt: null,
 +  };
 +}
@@ -62916,12 +63248,15 @@ index 00000000..b632e25b
 +      status: "checking",
 +      error: null,
 +      manualMessage: null,
++      installMessage: null,
 +    });
 +
 +    try {
-+      const result = await deps.invoke<UpdateCheckResult>("check_update", {
-+        currentVersion: deps.currentVersion(),
++      const fallbackCurrent = deps.currentVersion();
++      const raw = await deps.invoke<RawUpdateCheckResponse>("check_update", {
++        currentVersion: fallbackCurrent,
 +      });
++      const result = normalizeUpdateCheckResult(raw, fallbackCurrent);
 +
 +      const storage = getStorage();
 +      const pendingVersion = storage?.getItem(PENDING_UPDATE_STORAGE_KEY) ?? null;
@@ -62930,6 +63265,8 @@ index 00000000..b632e25b
 +        setState({
 +          status: manual ? "error" : "idle",
 +          info: result,
++          engine: result.engine,
++          fallbackReason: result.fallbackReason,
 +          error: manual ? result.error : null,
 +          modalOpen: false,
 +          lastCheckedAt: Date.now(),
@@ -62947,6 +63284,8 @@ index 00000000..b632e25b
 +          setState({
 +            status: "error",
 +            info: result,
++            engine: result.engine,
++            fallbackReason: result.fallbackReason,
 +            modalOpen: true,
 +            error: `Previous installation of v${result.latest} did not complete. Please download it manually from the website.`,
 +            lastCheckedAt: Date.now(),
@@ -62957,6 +63296,8 @@ index 00000000..b632e25b
 +        setState({
 +          status: "available",
 +          info: result,
++          engine: result.engine,
++          fallbackReason: result.fallbackReason,
 +          modalOpen: true,
 +          filePath: null,
 +          progress: 0,
@@ -62965,6 +63306,7 @@ index 00000000..b632e25b
 +          speed: 0,
 +          error: null,
 +          manualMessage: null,
++          installMessage: null,
 +          lastCheckedAt: Date.now(),
 +        });
 +        return result;
@@ -62973,6 +63315,8 @@ index 00000000..b632e25b
 +      setState({
 +        status: "up-to-date",
 +        info: result,
++        engine: result.engine,
++        fallbackReason: result.fallbackReason,
 +        modalOpen: false,
 +        error: null,
 +        lastCheckedAt: Date.now(),
@@ -62991,8 +63335,10 @@ index 00000000..b632e25b
 +  }
 +
 +  async function startDownload(): Promise<void> {
-+    const pkg = state.info?.package;
-+    if (!pkg || !state.info) {
++    const info = state.info;
++    const pkg = info?.package ?? null;
++    const usingTauriNative = state.engine === "tauri";
++    if (!info || (!pkg && !usingTauriNative)) {
 +      setState({
 +        status: "error",
 +        error: "No installer package is available for this platform.",
@@ -63002,42 +63348,81 @@ index 00000000..b632e25b
 +    if (state.status === "downloading" || state.status === "installing") return;
 +
 +    cleanupProgressListener();
++    let lastBytes = 0;
++    let lastTs = 0;
 +    setState({
 +      status: "downloading",
 +      modalOpen: true,
 +      progress: 0,
 +      downloaded: 0,
-+      total: pkg.size || 0,
++      total: pkg?.size || 0,
 +      speed: 0,
 +      filePath: null,
 +      error: null,
 +      manualMessage: null,
++      installMessage: null,
 +    });
 +
 +    try {
 +      unlistenProgress = await deps.listenProgress((payload) => {
++        const now = Date.now();
++        let speed = typeof payload.speed === "number" && Number.isFinite(payload.speed)
++          ? payload.speed
++          : state.speed;
++        if (payload.speed === undefined) {
++          if (payload.downloaded < lastBytes) {
++            lastBytes = payload.downloaded;
++            lastTs = now;
++            speed = 0;
++          } else {
++            const dt = (now - lastTs) / 1000;
++            if (lastTs > 0 && dt > 0.2) {
++              speed = Math.max(0, (payload.downloaded - lastBytes) / dt);
++            }
++            if (lastTs === 0 || dt > 0.2) {
++              lastBytes = payload.downloaded;
++              lastTs = now;
++            }
++          }
++        }
 +        const total = payload.total > 0 ? payload.total : state.total;
-+        const progress = total > 0
-+          ? Math.min(100, Math.round((payload.downloaded / total) * 100))
-+          : 0;
++        const progress = typeof payload.percent === "number" && Number.isFinite(payload.percent)
++          ? Math.min(100, Math.max(0, Math.round(payload.percent)))
++          : total > 0
++            ? Math.min(100, Math.round((payload.downloaded / total) * 100))
++            : 0;
 +        setState({
 +          downloaded: payload.downloaded,
 +          total,
-+          speed: payload.speed,
++          speed,
 +          progress,
 +        });
 +      });
 +
-+      const filename = extractFilenameFromUrl(pkg.url, state.info.latest);
-+      const filePath = await deps.invoke<string>("download_update", {
-+        url: pkg.url,
++      const filename = pkg?.url
++        ? extractFilenameFromUrl(pkg.url, info.latest)
++        : `DartBinPi-${info.latest || "update"}`;
++      const rawOutcome = await deps.invoke<RawDownloadResponse>("download_update", {
++        url: pkg?.url ?? "",
++        sha256: pkg?.sha256 ?? "",
 +        filename,
-+        expectedSha256: pkg.sha256,
 +      });
++
++      const filePath = typeof rawOutcome === "string" ? rawOutcome : rawOutcome.path;
++      const nextEngine: UpdaterEngine =
++        typeof rawOutcome === "string"
++          ? (state.engine ?? "custom")
++          : normalizeEngine(rawOutcome.engine);
++      const nextFallbackReason =
++        typeof rawOutcome === "string"
++          ? state.fallbackReason
++          : (rawOutcome.fallback_reason?.trim() || state.fallbackReason);
 +
 +      cleanupProgressListener();
 +      setState({
 +        status: "ready",
++        engine: nextEngine,
++        fallbackReason: nextFallbackReason,
 +        filePath,
 +        progress: 100,
 +        speed: 0,
@@ -63046,7 +63431,7 @@ index 00000000..b632e25b
 +    } catch (err) {
 +      cleanupProgressListener();
 +      const message = err instanceof Error ? err.message : String(err);
-+      if (message.toLowerCase().includes("cancel")) {
++      if (message.toLowerCase().includes("cancel") || message.includes("取消")) {
 +        setState({
 +          status: "available",
 +          progress: 0,
@@ -63080,6 +63465,7 @@ index 00000000..b632e25b
 +      status: "installing",
 +      error: null,
 +      manualMessage: null,
++      installMessage: null,
 +    });
 +
 +    const storage = getStorage();
@@ -63093,15 +63479,51 @@ index 00000000..b632e25b
 +
 +    try {
 +      const result = await deps.invoke<InstallResult>("install_update", {
-+        filePath: state.filePath,
++        path: state.filePath,
++        kind: state.info?.package?.kind ?? "",
 +      });
++
++      if (result.fallback_needed) {
++        storage?.removeItem(PENDING_UPDATE_STORAGE_KEY);
++        const reason = result.fallback_reason?.trim() || "原生静默安装失败";
++        if (state.info?.package?.url) {
++          setState({
++            status: "available",
++            engine: "custom",
++            fallbackReason: reason,
++            filePath: null,
++            progress: 0,
++            downloaded: 0,
++            speed: 0,
++            error: null,
++            installMessage: null,
++          });
++          await startDownload();
++        } else {
++          setState({
++            status: "error",
++            engine: "custom",
++            fallbackReason: reason,
++            filePath: null,
++            error: reason,
++            installMessage: null,
++          });
++        }
++        return result;
++      }
 +
 +      if (result.manual) {
 +        storage?.removeItem(PENDING_UPDATE_STORAGE_KEY);
 +        setState({
 +          status: "manual",
-+          manualMessage: result.message,
++          engine: result.engine ? normalizeEngine(result.engine) : state.engine,
++          manualMessage: result.message ?? null,
++          installMessage: null,
 +          modalOpen: true,
++        });
++      } else if (result.message) {
++        setState({
++          installMessage: result.message,
 +        });
 +      }
 +      return result;
@@ -63111,6 +63533,7 @@ index 00000000..b632e25b
 +      setState({
 +        status: "error",
 +        error: message,
++        installMessage: null,
 +      });
 +      return null;
 +    }
@@ -63128,7 +63551,7 @@ index 00000000..b632e25b
 +  }
 +
 +  function runStartupCheckOnce(): void {
-+    if (startupChecked || !deps.isDesktop()) return;
++    if (startupChecked || state.lastCheckedAt !== null || !deps.isDesktop()) return;
 +    startupChecked = true;
 +    void checkUpdate(false);
 +  }
@@ -65844,10 +66267,10 @@ index 00000000..4ed37778
 +}
 diff --git a/lib/dartbin/magpie-plugin.test.mjs b/lib/dartbin/magpie-plugin.test.mjs
 new file mode 100644
-index 00000000..01f71591
+index 00000000..5ea70e1c
 --- /dev/null
 +++ b/lib/dartbin/magpie-plugin.test.mjs
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,339 @@
 +import assert from "node:assert/strict";
 +import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 +import { tmpdir } from "node:os";
@@ -65857,6 +66280,7 @@ index 00000000..01f71591
 +
 +const jiti = createJiti(import.meta.url, { tsconfigPaths: true });
 +const {
++  checkMagpieLatestRelease,
 +  classifyMagpieInstallMethod,
 +  cleanMagpieConflicts,
 +  compareMagpieVersions,
@@ -65864,6 +66288,7 @@ index 00000000..01f71591
 +  inspectMagpieStatus,
 +  parseMagpieVersionOutput,
 +  pickMagpieReleaseAsset,
++  replaceBinaryAtomically,
 +  setMagpiePluginEnabled,
 +} = await jiti.import("./magpie-plugin.ts");
 +
@@ -66039,12 +66464,158 @@ index 00000000..01f71591
 +    rmSync(tempRoot, { recursive: true, force: true });
 +  }
 +});
++
++test("magpie-plugin: Windows binary replacement prefers graceful stop and retries lock after forceKill", async () => {
++  const lockErr = (code) => Object.assign(new Error(`locked (${code})`), { code });
++
++  // Case 1: graceful stop releases lock -> never invokes forceKill
++  {
++    let attempts = 0;
++    let gracefulCalls = 0;
++    let killCalls = 0;
++    await replaceBinaryAtomically("C:\\tmp\\magpie.tmp", "C:\\bin\\magpie.exe", {
++      platform: "win32",
++      retryDelaysMs: [1, 2, 3],
++      sleepFn: async () => {},
++      stopGraceful: async () => { gracefulCalls += 1; },
++      forceKill: async () => { killCalls += 1; },
++      renameFn: () => {
++        attempts += 1;
++        if (attempts === 1) throw lockErr("EPERM");
++      },
++    });
++    assert.equal(gracefulCalls, 1);
++    assert.equal(killCalls, 0);
++    assert.equal(attempts, 2);
++  }
++
++  // Case 2: stays locked after graceful stop -> escalates to forceKill and succeeds on backoff retry
++  {
++    let attempts = 0;
++    let gracefulCalls = 0;
++    let killCalls = 0;
++    const sleeps = [];
++    await replaceBinaryAtomically("C:\\tmp\\magpie.tmp", "C:\\bin\\magpie.exe", {
++      platform: "win32",
++      retryDelaysMs: [10, 20, 30],
++      sleepFn: async (ms) => { sleeps.push(ms); },
++      stopGraceful: async () => { gracefulCalls += 1; },
++      forceKill: async () => { killCalls += 1; },
++      renameFn: () => {
++        attempts += 1;
++        if (attempts <= 3) throw lockErr(attempts === 3 ? "EBUSY" : "EPERM");
++      },
++    });
++    assert.equal(gracefulCalls, 1);
++    assert.equal(killCalls, 1);
++    assert.equal(attempts, 4);
++    assert.deepEqual(sleeps, [10, 10, 20]);
++  }
++
++  // Case 3: non-lock errors or non-Windows rethrow immediately without stopping processes
++  {
++    let gracefulCalls = 0;
++    await assert.rejects(
++      () =>
++        replaceBinaryAtomically("/tmp/magpie.tmp", "/usr/local/bin/magpie", {
++          platform: "darwin",
++          stopGraceful: async () => { gracefulCalls += 1; },
++          renameFn: () => { throw lockErr("EPERM"); },
++        }),
++      /EPERM/,
++    );
++    assert.equal(gracefulCalls, 0);
++  }
++});
++
++test("checkMagpieLatestRelease falls back to github.com web redirect and SHA256SUMS when API returns 403", async () => {
++  const hash = "124c68e824027884878e0dfd328f3152d4fdc747a5fbf9ce5d0b30d1903568f3";
++  const mockFetch = async (url) => {
++    const target = String(url);
++    if (target.startsWith("https://api.github.com/")) {
++      return new Response("API rate limit exceeded", { status: 403 });
++    }
++    if (target === "https://github.com/yetone/magpie-releases/releases/latest") {
++      return new Response(null, {
++        status: 302,
++        headers: {
++          location: "https://github.com/yetone/magpie-releases/releases/tag/v0.1.6631",
++        },
++      });
++    }
++    if (target === "https://github.com/yetone/magpie-releases/releases/download/v0.1.6631/SHA256SUMS") {
++      return new Response(
++        `${hash}  magpie-cli-windows-amd64.exe\n${"a".repeat(64)}  magpie-cli-darwin-arm64\n`,
++        { status: 200 },
++      );
++    }
++    return new Response("not found", { status: 404 });
++  };
++
++  const result = await checkMagpieLatestRelease({
++    installedVersion: "0.1.6600",
++    platform: "win32",
++    arch: "x64",
++    fetchImpl: mockFetch,
++  });
++
++  assert.equal(result.error, undefined);
++  assert.equal(result.latestVersion, "0.1.6631");
++  assert.equal(result.updateAvailable, true);
++  assert.equal(result.releaseUrl, "https://github.com/yetone/magpie-releases/releases/tag/v0.1.6631");
++  assert.equal(result.assetName, "magpie-cli-windows-amd64.exe");
++  assert.equal(
++    result.assetUrl,
++    "https://github.com/yetone/magpie-releases/releases/download/v0.1.6631/magpie-cli-windows-amd64.exe",
++  );
++  assert.equal(result.assetSha256, hash);
++});
++
++test("checkMagpieLatestRelease falls back to expanded_assets HTML when SHA256SUMS is missing", async () => {
++  const hash = "b".repeat(64);
++  const mockFetch = async (url) => {
++    const target = String(url);
++    if (target.startsWith("https://api.github.com/")) {
++      throw new Error("socket hang up");
++    }
++    if (target === "https://github.com/yetone/magpie-releases/releases/latest") {
++      return new Response(null, {
++        status: 302,
++        headers: {
++          location: "/yetone/magpie-releases/releases/tag/v0.2.0",
++        },
++      });
++    }
++    if (target === "https://github.com/yetone/magpie-releases/releases/download/v0.2.0/SHA256SUMS") {
++      return new Response("missing", { status: 404 });
++    }
++    if (target === "https://github.com/yetone/magpie-releases/releases/expanded_assets/v0.2.0") {
++      return new Response(
++        `<ul><li><a href="/yetone/magpie-releases/releases/download/v0.2.0/magpie-cli-windows-amd64.exe">magpie-cli-windows-amd64.exe</a><span>sha256:${hash}</span></li></ul>`,
++        { status: 200 },
++      );
++    }
++    return new Response("not found", { status: 404 });
++  };
++
++  const result = await checkMagpieLatestRelease({
++    installedVersion: null,
++    platform: "win32",
++    arch: "x64",
++    fetchImpl: mockFetch,
++  });
++
++  assert.equal(result.error, undefined);
++  assert.equal(result.latestVersion, "0.2.0");
++  assert.equal(result.assetName, "magpie-cli-windows-amd64.exe");
++  assert.equal(result.assetSha256, hash);
++});
 diff --git a/lib/dartbin/magpie-plugin.ts b/lib/dartbin/magpie-plugin.ts
 new file mode 100644
-index 00000000..608827c4
+index 00000000..eb0b1d1e
 --- /dev/null
 +++ b/lib/dartbin/magpie-plugin.ts
-@@ -0,0 +1,1007 @@
+@@ -0,0 +1,1245 @@
 +import { execFile, spawn } from "node:child_process";
 +import { createHash } from "node:crypto";
 +import {
@@ -66073,6 +66644,7 @@ index 00000000..608827c4
 +
 +export const DEFAULT_MAGPIE_GATEWAY_URL = "http://127.0.0.1:3425/v1";
 +export const MAGPIE_RELEASES_API_URL = "https://api.github.com/repos/yetone/magpie-releases/releases/latest";
++export const MAGPIE_RELEASES_WEB_URL = "https://github.com/yetone/magpie-releases/releases/latest";
 +export const MAGPIE_HOMEPAGE_URL = "https://github.com/yetone/magpie";
 +
 +const PAUSED_STATE_FILENAME = ".dartbin-magpie-paused.json";
@@ -66546,6 +67118,153 @@ index 00000000..608827c4
 +  return { assetName, assetUrl, assetSha256 };
 +}
 +
++function extractTagFromReleaseLocation(location: string | null): string | null {
++  if (!location) return null;
++  const m = location.match(/\/releases\/tag\/([^/?#]+)/i);
++  if (!m?.[1]) return null;
++  try {
++    return decodeURIComponent(m[1]).trim() || null;
++  } catch {
++    return m[1].trim() || null;
++  }
++}
++
++function parseSha256SumsManifest(manifestText: string, tagName: string): Array<Record<string, unknown>> {
++  const assets: Array<Record<string, unknown>> = [];
++  const seen = new Set<string>();
++  const encodedTag = encodeURIComponent(tagName);
++  for (const rawLine of manifestText.split(/\r?\n/)) {
++    const line = rawLine.trim();
++    if (!line) continue;
++    const match = line.match(/^([0-9a-f]{64})\s+\*?(.+)$/i);
++    if (!match?.[1] || !match[2]) continue;
++    const sha256 = match[1].toLowerCase();
++    const fileName = match[2].trim().replace(/^\.\//, "");
++    if (!fileName || fileName.includes("/") || seen.has(fileName)) continue;
++    seen.add(fileName);
++    assets.push({
++      name: fileName,
++      browser_download_url: `https://github.com/yetone/magpie-releases/releases/download/${encodedTag}/${encodeURIComponent(fileName)}`,
++      digest: `sha256:${sha256}`,
++    });
++  }
++  return assets;
++}
++
++function parseExpandedAssetsHtml(html: string, tagName: string): Array<Record<string, unknown>> {
++  const assets: Array<Record<string, unknown>> = [];
++  const seen = new Set<string>();
++  const re = /href="(?:https:\/\/github\.com)?\/yetone\/magpie-releases\/releases\/download\/([^/"?#]+)\/([^"?#]+)"/gi;
++  let match: RegExpExecArray | null;
++  while ((match = re.exec(html)) !== null) {
++    const rawTag = match[1] ?? tagName;
++    const rawName = match[2];
++    if (!rawName) continue;
++    let fileName = rawName;
++    try {
++      fileName = decodeURIComponent(rawName);
++    } catch {
++      fileName = rawName;
++    }
++    if (!fileName || seen.has(fileName)) continue;
++    seen.add(fileName);
++    assets.push({
++      name: fileName,
++      browser_download_url: `https://github.com/yetone/magpie-releases/releases/download/${rawTag}/${rawName}`,
++    });
++  }
++  return assets;
++}
++
++async function fetchMagpieReleaseViaGitHubWeb(
++  fetchFn: typeof fetch,
++  signal: AbortSignal,
++): Promise<Record<string, unknown>> {
++  const latestRes = await fetchFn(MAGPIE_RELEASES_WEB_URL, {
++    headers: {
++      Accept: "text/html",
++      "User-Agent": "DartBin-Pi/0.1.1",
++    },
++    redirect: "manual",
++    signal,
++    cache: "no-store",
++  });
++
++  let tagName =
++    extractTagFromReleaseLocation(latestRes.headers.get("location")) ??
++    extractTagFromReleaseLocation(latestRes.url || null);
++
++  if (!tagName && latestRes.ok) {
++    const body = await latestRes.text();
++    const bodyMatch = body.match(/\/yetone\/magpie-releases\/releases\/tag\/([^"/?#<]+)/i);
++    if (bodyMatch?.[1]) {
++      try {
++        tagName = decodeURIComponent(bodyMatch[1]).trim() || null;
++      } catch {
++        tagName = bodyMatch[1].trim() || null;
++      }
++    }
++  }
++
++  if (!tagName) {
++    throw new Error(`GitHub Releases web HTTP ${latestRes.status}`);
++  }
++
++  const encodedTag = encodeURIComponent(tagName);
++  const releaseUrl = `https://github.com/yetone/magpie-releases/releases/tag/${encodedTag}`;
++
++  const shaRes = await fetchFn(
++    `https://github.com/yetone/magpie-releases/releases/download/${encodedTag}/SHA256SUMS`,
++    {
++      headers: {
++        Accept: "text/plain",
++        "User-Agent": "DartBin-Pi/0.1.1",
++      },
++      signal,
++      cache: "no-store",
++    },
++  );
++  if (shaRes.ok) {
++    const shaText = await shaRes.text();
++    const assets = parseSha256SumsManifest(shaText, tagName);
++    if (assets.length > 0) {
++      return {
++        tag_name: tagName,
++        html_url: releaseUrl,
++        published_at: null,
++        assets,
++      };
++    }
++  }
++
++  const expandedRes = await fetchFn(
++    `https://github.com/yetone/magpie-releases/releases/expanded_assets/${encodedTag}`,
++    {
++      headers: {
++        Accept: "text/html",
++        "User-Agent": "DartBin-Pi/0.1.1",
++      },
++      signal,
++      cache: "no-store",
++    },
++  );
++  if (!expandedRes.ok) {
++    throw new Error(`GitHub Releases expanded assets HTTP ${expandedRes.status}`);
++  }
++  const html = await expandedRes.text();
++  const assets = parseExpandedAssetsHtml(html, tagName);
++  if (assets.length === 0) {
++    throw new Error(`GitHub Releases assets missing for ${tagName}`);
++  }
++  return {
++    tag_name: tagName,
++    html_url: releaseUrl,
++    published_at: null,
++    assets,
++    body: html,
++  };
++}
++
 +export async function checkMagpieLatestRelease(options: {
 +  installedVersion: string | null;
 +  platform?: NodeJS.Platform;
@@ -66554,20 +67273,52 @@ index 00000000..608827c4
 +} = { installedVersion: null }): Promise<MagpieReleaseCheck> {
 +  const fetchFn = options.fetchImpl ?? fetch;
 +  const controller = new AbortController();
-+  const timer = setTimeout(() => controller.abort(), 10_000);
++  const timer = setTimeout(() => controller.abort(), 15_000);
 +  try {
-+    const res = await fetchFn(MAGPIE_RELEASES_API_URL, {
-+      headers: {
-+        Accept: "application/vnd.github+json",
-+        "User-Agent": "DartBin-Pi/0.1.1",
-+      },
-+      signal: controller.signal,
-+      cache: "no-store",
-+    });
-+    if (!res.ok) {
-+      throw new Error(`GitHub Releases HTTP ${res.status}`);
++    const githubToken =
++      typeof process !== "undefined"
++        ? (process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim() || "")
++        : "";
++    const apiHeaders: Record<string, string> = {
++      Accept: "application/vnd.github+json",
++      "User-Agent": "DartBin-Pi/0.1.1",
++    };
++    if (githubToken) {
++      apiHeaders.Authorization = `Bearer ${githubToken}`;
 +    }
-+    const data = (await res.json()) as Record<string, unknown>;
++
++    let data: Record<string, unknown> | null = null;
++    let apiError: Error | null = null;
++
++    try {
++      const res = await fetchFn(MAGPIE_RELEASES_API_URL, {
++        headers: apiHeaders,
++        signal: controller.signal,
++        cache: "no-store",
++      });
++      if (res.ok) {
++        data = (await res.json()) as Record<string, unknown>;
++      } else {
++        apiError = new Error(`GitHub Releases HTTP ${res.status}`);
++      }
++    } catch (err) {
++      if (controller.signal.aborted) {
++        throw err;
++      }
++      apiError = err instanceof Error ? err : new Error(errorMessage(err));
++    }
++
++    if (!data) {
++      try {
++        data = await fetchMagpieReleaseViaGitHubWeb(fetchFn, controller.signal);
++      } catch (fallbackErr) {
++        if (apiError) {
++          throw new Error(`${apiError.message}; fallback failed: ${errorMessage(fallbackErr)}`);
++        }
++        throw fallbackErr;
++      }
++    }
++
 +    const rawTag =
 +      (typeof data.tag_name === "string" && data.tag_name.trim()) ||
 +      (typeof data.name === "string" && data.name.trim()) ||
@@ -66671,18 +67422,9 @@ index 00000000..608827c4
 +    if ((options.platform ?? process.platform) !== "win32") {
 +      chmodSync(tmpPath, 0o755);
 +    }
-+    try {
-+      renameSync(tmpPath, targetPath);
-+    } catch (renameErr) {
-+      const code = (renameErr as NodeJS.ErrnoException | null)?.code;
-+      if ((options.platform ?? process.platform) === "win32" && (code === "EPERM" || code === "EBUSY" || code === "EACCES")) {
-+        // On Windows, a running magpie.exe gateway locks the executable file against overwrite.
-+        await stopRunningMagpieOnWindows(targetPath);
-+        renameSync(tmpPath, targetPath);
-+      } else {
-+        throw renameErr;
-+      }
-+    }
++    await replaceBinaryAtomically(tmpPath, targetPath, {
++      platform: options.platform ?? process.platform,
++    });
 +  } catch (err) {
 +    try {
 +      if (existsSync(tmpPath)) unlinkSync(tmpPath);
@@ -66962,7 +67704,12 @@ index 00000000..608827c4
 +  return { message, status: finalStatus };
 +}
 +
-+async function stopRunningMagpieOnWindows(binaryPath: string): Promise<void> {
++function isWindowsLockError(err: unknown): boolean {
++  const code = (err as NodeJS.ErrnoException | null)?.code;
++  return code === "EPERM" || code === "EBUSY" || code === "EACCES";
++}
++
++async function stopMagpieGracefullyOnWindows(binaryPath: string): Promise<void> {
 +  if (process.platform !== "win32") return;
 +  try {
 +    await execFileAsync(binaryPath, ["stop"], {
@@ -66971,8 +67718,12 @@ index 00000000..608827c4
 +      windowsHide: true,
 +    });
 +  } catch {
-+    // Fall back to taskkill if `magpie stop` isn't supported or timed out.
++    // Graceful stop may not be supported or gateway may not respond.
 +  }
++}
++
++async function forceKillMagpieOnWindows(binaryPath: string): Promise<void> {
++  if (process.platform !== "win32") return;
 +  const exeName = basename(binaryPath);
 +  if (exeName.toLowerCase() === "magpie.exe") {
 +    try {
@@ -66985,7 +67736,65 @@ index 00000000..608827c4
 +      // Ignore when no process is running.
 +    }
 +  }
-+  await new Promise((resolveDelay) => setTimeout(resolveDelay, 350));
++}
++
++export async function replaceBinaryAtomically(
++  tmpPath: string,
++  targetPath: string,
++  options: {
++    platform?: NodeJS.Platform;
++    renameFn?: (from: string, to: string) => void;
++    stopGraceful?: (binaryPath: string) => Promise<void>;
++    forceKill?: (binaryPath: string) => Promise<void>;
++    sleepFn?: (ms: number) => Promise<void>;
++    retryDelaysMs?: number[];
++  } = {},
++): Promise<void> {
++  const platform = options.platform ?? process.platform;
++  const renameFn = options.renameFn ?? renameSync;
++  const stopGraceful = options.stopGraceful ?? stopMagpieGracefullyOnWindows;
++  const forceKill = options.forceKill ?? forceKillMagpieOnWindows;
++  const sleepFn = options.sleepFn ?? ((ms: number) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms)));
++  const retryDelaysMs = options.retryDelaysMs ?? [250, 500, 1000];
++
++  try {
++    renameFn(tmpPath, targetPath);
++    return;
++  } catch (renameErr) {
++    if (platform !== "win32" || !isWindowsLockError(renameErr)) {
++      throw renameErr;
++    }
++  }
++
++  // On Windows, a running magpie.exe gateway (or Defender AV scan) can lock the
++  // executable against overwrite. Try graceful stop first; only escalate to
++  // taskkill /F if the file remains locked, then retry with backoff.
++  await stopGraceful(targetPath);
++  await sleepFn(retryDelaysMs[0] ?? 250);
++  try {
++    renameFn(tmpPath, targetPath);
++    return;
++  } catch (afterGracefulErr) {
++    if (!isWindowsLockError(afterGracefulErr)) {
++      throw afterGracefulErr;
++    }
++  }
++
++  await forceKill(targetPath);
++  let lastErr: unknown;
++  for (const delayMs of retryDelaysMs) {
++    await sleepFn(delayMs);
++    try {
++      renameFn(tmpPath, targetPath);
++      return;
++    } catch (retryErr) {
++      if (!isWindowsLockError(retryErr)) {
++        throw retryErr;
++      }
++      lastErr = retryErr;
++    }
++  }
++  throw lastErr;
 +}
 +
 +export async function upgradeMagpieEngine(options: {
@@ -110346,10 +111155,10 @@ index 00000000..e449dcb4
 +}
 diff --git a/scripts/dartbin-ownership.json b/scripts/dartbin-ownership.json
 new file mode 100644
-index 00000000..34426ae6
+index 00000000..c4b4de55
 --- /dev/null
 +++ b/scripts/dartbin-ownership.json
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,140 @@
 +{
 +  "schemaVersion": 1,
 +  "upstreamRepo": "abcwyc/pi-agent-desktop",
@@ -110382,7 +111191,12 @@ index 00000000..34426ae6
 +    "lib/dartbin/magpie-plugin.ts",
 +    "lib/dartbin/magpie-plugin.test.mjs",
 +    "lib/dartbin/deep-link.ts",
-+    "lib/dartbin/deep-link.test.mjs"
++    "lib/dartbin/deep-link.test.mjs",
++    "lib/dartbin/app-updater.ts",
++    "lib/dartbin/app-updater.test.mjs",
++    "lib/dartbin/use-app-updater.ts",
++    "components/dartbin/UpdateModal.tsx",
++    "components/dartbin/update-modal.css"
 +  ],
 +  "upstreamFilesWeTouch": [
 +    {

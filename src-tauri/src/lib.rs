@@ -27,6 +27,8 @@ mod update;
 mod update_sign;
 mod upgrade;
 
+pub(crate) struct TauriUpdaterAvailable(pub(crate) bool);
+
 /// 检测 Windows 便携版标记（与可执行文件同目录存在 `portable.dat`）。
 #[cfg(target_os = "windows")]
 pub(crate) fn is_portable_mode() -> bool {
@@ -34,6 +36,11 @@ pub(crate) fn is_portable_mode() -> bool {
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("portable.dat").exists()))
         .unwrap_or(false)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn is_portable_mode() -> bool {
+    false
 }
 
 use logging::{desktop_log, install_panic_hook, mark_process_start, since_process_start_ms};
@@ -1638,8 +1645,25 @@ pub fn run() {
             );
             #[cfg(all(windows, feature = "custom-protocol"))]
             deep_link::ensure_windows_protocol_registered();
-            // Updates are served via signed dartbin.online/dartbin-pi/version.json
-            // (`update::check_update` + `upgrade::download_update` / `install_update`).
+            // Register Tauri native updater (primary in-place updater). If native
+            // check/download/install fails, update.rs / upgrade.rs automatically
+            // fall back to the ed25519-signed version.json installer updater.
+            let tauri_updater_ok = match app
+                .handle()
+                .plugin(tauri_plugin_updater::Builder::new().build())
+            {
+                Ok(()) => true,
+                Err(err) => {
+                    desktop_log(
+                        app.handle(),
+                        &format!(
+                            "tauri-plugin-updater init failed (custom fallback remains active): {err}"
+                        ),
+                    );
+                    false
+                }
+            };
+            app.manage(TauriUpdaterAvailable(tauri_updater_ok));
 
             #[cfg(feature = "custom-protocol")]
             let started = start_pi_runtime(app.handle(), &server_api_token, &server_instance_id);
