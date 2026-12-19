@@ -621,7 +621,66 @@ fn node_candidates(resource_dir: &Path) -> Vec<PathBuf> {
             }
         }
     }
+    #[cfg(target_os = "windows")]
+    {
+        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(base) = env::var_os(var).filter(|v| !v.is_empty()) {
+                let candidate = PathBuf::from(base).join("nodejs").join(executable);
+                if candidate.is_file() {
+                    candidates.push(candidate);
+                }
+            }
+        }
+        if let Some(local) = env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            let candidate = PathBuf::from(local).join("Programs").join("nodejs").join(executable);
+            if candidate.is_file() {
+                candidates.push(candidate);
+            }
+        }
+        if let Some(nvm) = env::var_os("NVM_SYMLINK").filter(|v| !v.is_empty()) {
+            let candidate = PathBuf::from(nvm).join(executable);
+            if candidate.is_file() {
+                candidates.push(candidate);
+            }
+        }
+        if let Some(volta) = env::var_os("VOLTA_HOME").filter(|v| !v.is_empty()) {
+            let candidate = PathBuf::from(volta).join("bin").join(executable);
+            if candidate.is_file() {
+                candidates.push(candidate);
+            }
+        }
+        if let Some(profile) = env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+            let home = PathBuf::from(profile);
+            for rel in [r".volta\bin\node.exe", r"scoop\shims\node.exe"] {
+                let candidate = home.join(rel);
+                if candidate.is_file() {
+                    candidates.push(candidate);
+                }
+            }
+        }
+        if let Some(fnm_dir) = env::var_os("FNM_DIR").filter(|v| !v.is_empty()) {
+            let candidate = PathBuf::from(fnm_dir).join("aliases").join("default").join(executable);
+            if candidate.is_file() {
+                candidates.push(candidate);
+            }
+        }
+        if let Some(appdata) = env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+            let candidate = PathBuf::from(appdata).join("fnm").join("aliases").join("default").join(executable);
+            if candidate.is_file() {
+                candidates.push(candidate);
+            }
+        }
+    }
     candidates.extend(bundled_node_paths(resource_dir));
+    let mut seen = std::collections::HashSet::new();
+    candidates.retain(|p| {
+        let key = if cfg!(windows) {
+            p.to_string_lossy().to_ascii_lowercase()
+        } else {
+            p.to_string_lossy().into_owned()
+        };
+        seen.insert(key)
+    });
     candidates
 }
 

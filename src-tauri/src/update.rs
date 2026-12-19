@@ -6,14 +6,34 @@ use std::time::Duration;
 
 use crate::update_sign::{self, ManifestMeta, PackageLine};
 
-/// 默认更新清单地址（可通过编译期 `DARTBIN_PI_UPDATE_MANIFEST_URL` 覆盖）。
+/// 默认更新清单地址（按平台分通道，可通过编译期 `DARTBIN_PI_UPDATE_MANIFEST_URL` 覆盖）。
+#[cfg(target_os = "windows")]
+const PLATFORM_VERSION_URL: &str = "https://dartbin.online/dartbin-pi/windows/version.json";
+#[cfg(target_os = "macos")]
+const PLATFORM_VERSION_URL: &str = "https://dartbin.online/dartbin-pi/macos/version.json";
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+const PLATFORM_VERSION_URL: &str = "https://dartbin.online/dartbin-pi/version.json";
+
 const DEFAULT_VERSION_URL: &str = match option_env!("DARTBIN_PI_UPDATE_MANIFEST_URL") {
     Some(url) => url,
-    None => "https://dartbin.online/dartbin-pi/version.json",
+    None => PLATFORM_VERSION_URL,
 };
 
-/// 可选：编译期覆盖 Tauri 原生更新清单地址（默认读取 `tauri.conf.json` 的 `plugins.updater.endpoints`）。
-const DEFAULT_TAURI_UPDATER_URL: Option<&str> = option_env!("DARTBIN_PI_TAURI_UPDATER_URL");
+/// Tauri 原生更新清单地址（按平台分通道，可通过编译期 `DARTBIN_PI_TAURI_UPDATER_URL` 覆盖）。
+#[cfg(target_os = "windows")]
+const PLATFORM_TAURI_UPDATER_URL: &str =
+    "https://dartbin.online/dartbin-pi/windows/tauri-latest.json";
+#[cfg(target_os = "macos")]
+const PLATFORM_TAURI_UPDATER_URL: &str =
+    "https://dartbin.online/dartbin-pi/macos/tauri-latest.json";
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+const PLATFORM_TAURI_UPDATER_URL: &str =
+    "https://dartbin.online/dartbin-pi/tauri-latest.json";
+
+const DEFAULT_TAURI_UPDATER_URL: &str = match option_env!("DARTBIN_PI_TAURI_UPDATER_URL") {
+    Some(url) => url,
+    None => PLATFORM_TAURI_UPDATER_URL,
+};
 
 /// 找不到清单里 page 字段时的默认下载页。
 pub const DEFAULT_DOWNLOAD_PAGE: &str = "https://dartbin.online/dartbin-pi/download/";
@@ -429,12 +449,10 @@ async fn try_check_tauri_native(
         });
     }
 
-    if let Some(raw_url) = DEFAULT_TAURI_UPDATER_URL
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    let updater_url = DEFAULT_TAURI_UPDATER_URL.trim();
+    if !updater_url.is_empty() {
         let parsed =
-            tauri::Url::parse(raw_url).map_err(|e| format!("无效的原生更新地址: {e}"))?;
+            tauri::Url::parse(updater_url).map_err(|e| format!("无效的原生更新地址: {e}"))?;
         builder = builder
             .endpoints(vec![parsed])
             .map_err(|e| format!("配置原生更新地址失败: {e}"))?;
@@ -795,8 +813,22 @@ mod tests {
         assert!(err.contains("custom down"));
     }
 
+    #[test]
+    fn default_updater_urls_are_scoped_per_platform() {
+        #[cfg(target_os = "windows")]
+        {
+            assert!(DEFAULT_VERSION_URL.ends_with("/dartbin-pi/windows/version.json"));
+            assert!(DEFAULT_TAURI_UPDATER_URL.ends_with("/dartbin-pi/windows/tauri-latest.json"));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert!(DEFAULT_VERSION_URL.ends_with("/dartbin-pi/macos/version.json"));
+            assert!(DEFAULT_TAURI_UPDATER_URL.ends_with("/dartbin-pi/macos/tauri-latest.json"));
+        }
+    }
+
     #[tokio::test]
-    #[ignore = "live network check against https://dartbin.online/dartbin-pi/version.json"]
+    #[ignore = "live network check against platform version.json"]
     async fn live_manifest_check_verifies_production_endpoint() {
         let info = check_update_from(DEFAULT_VERSION_URL, "0.1.0".into())
             .await

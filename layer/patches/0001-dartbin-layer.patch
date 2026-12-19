@@ -66267,11 +66267,12 @@ index 00000000..4ed37778
 +}
 diff --git a/lib/dartbin/magpie-plugin.test.mjs b/lib/dartbin/magpie-plugin.test.mjs
 new file mode 100644
-index 00000000..5ea70e1c
+index 00000000..95e703b6
 --- /dev/null
 +++ b/lib/dartbin/magpie-plugin.test.mjs
-@@ -0,0 +1,339 @@
+@@ -0,0 +1,422 @@
 +import assert from "node:assert/strict";
++import { createHash } from "node:crypto";
 +import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 +import { tmpdir } from "node:os";
 +import { join } from "node:path";
@@ -66285,7 +66286,9 @@ index 00000000..5ea70e1c
 +  cleanMagpieConflicts,
 +  compareMagpieVersions,
 +  detectMagpieConflicts,
++  downloadOfficialMagpieBinary,
 +  inspectMagpieStatus,
++  parseMacScutilProxyOutput,
 +  parseMagpieVersionOutput,
 +  pickMagpieReleaseAsset,
 +  replaceBinaryAtomically,
@@ -66610,16 +66613,98 @@ index 00000000..5ea70e1c
 +  assert.equal(result.assetName, "magpie-cli-windows-amd64.exe");
 +  assert.equal(result.assetSha256, hash);
 +});
++
++test("downloadOfficialMagpieBinary streams binary, verifies SHA-256, and falls back when API times out", async () => {
++  const tempRoot = mkdtempSync(join(tmpdir(), "dartbin-magpie-dl-"));
++  try {
++    const payload = Buffer.alloc(128 * 1024, 0x42);
++    const sha256 = createHash("sha256").update(payload).digest("hex");
++    const targetPath = join(tempRoot, ".local", "bin", "magpie");
++
++    const mockFetchOk = async (url) => {
++      const target = String(url);
++      if (target.startsWith("https://api.github.com/")) {
++        const abortErr = new Error("The operation was aborted");
++        abortErr.name = "AbortError";
++        throw abortErr;
++      }
++      if (target === "https://github.com/yetone/magpie-releases/releases/latest") {
++        return new Response(null, {
++          status: 302,
++          headers: { location: "https://github.com/yetone/magpie-releases/releases/tag/v0.1.6749" },
++        });
++      }
++      if (target === "https://github.com/yetone/magpie-releases/releases/download/v0.1.6749/SHA256SUMS") {
++        return new Response(`${sha256}  magpie-cli-darwin-arm64\n`, { status: 200 });
++      }
++      if (target === "https://github.com/yetone/magpie-releases/releases/download/v0.1.6749/magpie-cli-darwin-arm64") {
++        return new Response(payload, { status: 200 });
++      }
++      return new Response("not found", { status: 404 });
++    };
++
++    const res = await downloadOfficialMagpieBinary({
++      targetPath,
++      platform: "darwin",
++      arch: "arm64",
++      fetchImpl: mockFetchOk,
++    });
++    assert.equal(res.binaryPath, targetPath);
++    assert.equal(res.version, "0.1.6749");
++    assert.deepEqual(readFileSync(targetPath), payload);
++
++    // Mismatched SHA-256 must fail and leave no temp file behind.
++    const badTarget = join(tempRoot, "bad", "magpie");
++    const mockFetchBad = async (url) => {
++      const target = String(url);
++      if (target.endsWith("SHA256SUMS")) {
++        return new Response(`${"0".repeat(64)}  magpie-cli-darwin-arm64\n`, { status: 200 });
++      }
++      return mockFetchOk(url);
++    };
++    await assert.rejects(
++      () =>
++        downloadOfficialMagpieBinary({
++          targetPath: badTarget,
++          platform: "darwin",
++          arch: "arm64",
++          fetchImpl: mockFetchBad,
++        }),
++      /SHA-256/,
++    );
++    assert.equal(existsSync(badTarget), false);
++  } finally {
++    rmSync(tempRoot, { recursive: true, force: true });
++  }
++});
++
++test("parseMacScutilProxyOutput resolves HTTPS, HTTP, and SOCKS system proxies", () => {
++  assert.equal(
++    parseMacScutilProxyOutput("<dictionary> {\n  HTTPEnable : 1\n  HTTPPort : 7890\n  HTTPProxy : 127.0.0.1\n  HTTPSEnable : 1\n  HTTPSPort : 7891\n  HTTPSProxy : 127.0.0.1\n}\n"),
++    "http://127.0.0.1:7891",
++  );
++  assert.equal(
++    parseMacScutilProxyOutput("  HTTPEnable : 1\n  HTTPPort : 8080\n  HTTPProxy : 127.0.0.1\n"),
++    "http://127.0.0.1:8080",
++  );
++  assert.equal(
++    parseMacScutilProxyOutput("  SOCKSEnable : 1\n  SOCKSPort : 7892\n  SOCKSProxy : ::1\n"),
++    "socks5h://[::1]:7892",
++  );
++  assert.equal(parseMacScutilProxyOutput("  HTTPEnable : 0\n  HTTPSEnable : 0\n"), null);
++});
 diff --git a/lib/dartbin/magpie-plugin.ts b/lib/dartbin/magpie-plugin.ts
 new file mode 100644
-index 00000000..eb0b1d1e
+index 00000000..f944ce9a
 --- /dev/null
 +++ b/lib/dartbin/magpie-plugin.ts
-@@ -0,0 +1,1245 @@
+@@ -0,0 +1,1538 @@
 +import { execFile, spawn } from "node:child_process";
 +import { createHash } from "node:crypto";
 +import {
 +  chmodSync,
++  createReadStream,
++  createWriteStream,
 +  existsSync,
 +  mkdirSync,
 +  readFileSync,
@@ -66630,6 +66715,8 @@ index 00000000..eb0b1d1e
 +} from "node:fs";
 +import { userHome } from "../user-home";
 +import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
++import { Readable } from "node:stream";
++import { pipeline } from "node:stream/promises";
 +import { promisify } from "node:util";
 +import { DefaultPackageManager, getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
 +import { invalidateModelRuntimeWithExtensions } from "../model-runtime";
@@ -67176,56 +67263,272 @@ index 00000000..eb0b1d1e
 +  return assets;
 +}
 +
++const MAGPIE_USER_AGENT = "DartBin-Pi";
++
++function systemCurlBinary(platform: NodeJS.Platform = process.platform): string {
++  if (platform === "darwin" && existsSync("/usr/bin/curl")) return "/usr/bin/curl";
++  if (platform === "win32") return "curl.exe";
++  return "curl";
++}
++
++async function computeFileSha256(filePath: string): Promise<string> {
++  return new Promise((resolveHash, rejectHash) => {
++    const hash = createHash("sha256");
++    const stream = createReadStream(filePath);
++    stream.on("data", (chunk) => hash.update(chunk));
++    stream.on("error", rejectHash);
++    stream.on("end", () => resolveHash(hash.digest("hex").toLowerCase()));
++  });
++}
++
++async function fetchWithTimeout(
++  fetchFn: typeof fetch,
++  url: string,
++  init: RequestInit,
++  timeoutMs: number,
++): Promise<Response> {
++  const controller = new AbortController();
++  const timer = setTimeout(() => controller.abort(), timeoutMs);
++  try {
++    return await fetchFn(url, { ...init, signal: controller.signal });
++  } finally {
++    clearTimeout(timer);
++  }
++}
++
++export function parseMacScutilProxyOutput(output: string): string | null {
++  const fields = new Map<string, string>();
++  for (const rawLine of output.split(/\r?\n/)) {
++    const m = rawLine.match(/^\s*([A-Za-z0-9_]+)\s*:\s*(.+?)\s*$/);
++    if (m?.[1] && m[2]) {
++      fields.set(m[1], m[2]);
++    }
++  }
++  const pick = (enableKey: string, hostKey: string, portKey: string, scheme: string): string | null => {
++    if (fields.get(enableKey) !== "1") return null;
++    const host = fields.get(hostKey)?.trim();
++    const portRaw = fields.get(portKey)?.trim();
++    const port = portRaw ? Number.parseInt(portRaw, 10) : Number.NaN;
++    if (!host || !Number.isInteger(port) || port <= 0 || port > 65535) return null;
++    const formattedHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
++    return `${scheme}://${formattedHost}:${port}`;
++  };
++  return (
++    pick("HTTPSEnable", "HTTPSProxy", "HTTPSPort", "http") ??
++    pick("HTTPEnable", "HTTPProxy", "HTTPPort", "http") ??
++    pick("SOCKSEnable", "SOCKSProxy", "SOCKSPort", "socks5h")
++  );
++}
++
++async function resolveMacSystemProxy(
++  platform: NodeJS.Platform,
++  env: NodeJS.ProcessEnv = process.env,
++): Promise<string | null> {
++  if (platform !== "darwin") return null;
++  if (
++    env.HTTPS_PROXY || env.https_proxy ||
++    env.HTTP_PROXY || env.http_proxy ||
++    env.ALL_PROXY || env.all_proxy
++  ) {
++    return null;
++  }
++  try {
++    const { stdout } = await execFileAsync("/usr/sbin/scutil", ["--proxy"], {
++      timeout: 2000,
++      encoding: "utf8",
++    });
++    return parseMacScutilProxyOutput(stdout);
++  } catch {
++    return null;
++  }
++}
++
++async function curlProxyArgs(platform: NodeJS.Platform): Promise<string[]> {
++  const proxyUrl = await resolveMacSystemProxy(platform);
++  return proxyUrl ? ["--proxy", proxyUrl] : [];
++}
++
++async function resolveLatestTagViaCurl(platform: NodeJS.Platform): Promise<string> {
++  const curl = systemCurlBinary(platform);
++  const proxyArgs = await curlProxyArgs(platform);
++  const { stdout } = await execFileAsync(
++    curl,
++    [
++      "--silent",
++      "--show-error",
++      "--location",
++      "--head",
++      ...proxyArgs,
++      "--output",
++      platform === "win32" ? "NUL" : "/dev/null",
++      "--write-out",
++      "%{url_effective}",
++      "--connect-timeout",
++      "12",
++      "--max-time",
++      "25",
++      "--user-agent",
++      MAGPIE_USER_AGENT,
++      MAGPIE_RELEASES_WEB_URL,
++    ],
++    { timeout: 30_000, encoding: "utf8", windowsHide: true },
++  );
++  const tagName = extractTagFromReleaseLocation(stdout.trim());
++  if (!tagName) {
++    throw new Error("curl 未能解析到 Magpie 最新版本标签");
++  }
++  return tagName;
++}
++
++async function fetchTextViaCurl(url: string, platform: NodeJS.Platform): Promise<string> {
++  const curl = systemCurlBinary(platform);
++  const proxyArgs = await curlProxyArgs(platform);
++  const { stdout } = await execFileAsync(
++    curl,
++    [
++      "--fail",
++      "--silent",
++      "--show-error",
++      "--location",
++      ...proxyArgs,
++      "--connect-timeout",
++      "12",
++      "--max-time",
++      "25",
++      "--user-agent",
++      MAGPIE_USER_AGENT,
++      url,
++    ],
++    { timeout: 30_000, maxBuffer: 8 * 1024 * 1024, encoding: "utf8", windowsHide: true },
++  );
++  return stdout;
++}
++
++async function downloadFileViaCurl(url: string, destPath: string, platform: NodeJS.Platform): Promise<void> {
++  const curl = systemCurlBinary(platform);
++  const proxyArgs = await curlProxyArgs(platform);
++  await execFileAsync(
++    curl,
++    [
++      "--fail",
++      "--silent",
++      "--show-error",
++      "--location",
++      ...proxyArgs,
++      "--retry",
++      "2",
++      "--retry-delay",
++      "2",
++      "--connect-timeout",
++      "15",
++      "--max-time",
++      "240",
++      "--user-agent",
++      MAGPIE_USER_AGENT,
++      "--output",
++      destPath,
++      url,
++    ],
++    { timeout: 255_000, encoding: "utf8", windowsHide: true },
++  );
++}
++
++async function clearMacQuarantineAttribute(filePath: string, platform: NodeJS.Platform): Promise<void> {
++  if (platform !== "darwin") return;
++  try {
++    await execFileAsync("/usr/bin/xattr", ["-d", "com.apple.quarantine", filePath], {
++      timeout: 3000,
++      encoding: "utf8",
++    });
++  } catch {
++    // Attribute is absent when downloaded without quarantine metadata.
++  }
++}
++
 +async function fetchMagpieReleaseViaGitHubWeb(
 +  fetchFn: typeof fetch,
-+  signal: AbortSignal,
++  options: { allowCurlFallback: boolean; platform: NodeJS.Platform },
 +): Promise<Record<string, unknown>> {
-+  const latestRes = await fetchFn(MAGPIE_RELEASES_WEB_URL, {
-+    headers: {
-+      Accept: "text/html",
-+      "User-Agent": "DartBin-Pi/0.1.1",
-+    },
-+    redirect: "manual",
-+    signal,
-+    cache: "no-store",
-+  });
++  let tagName: string | null = null;
++  let webErr: unknown = null;
 +
-+  let tagName =
-+    extractTagFromReleaseLocation(latestRes.headers.get("location")) ??
-+    extractTagFromReleaseLocation(latestRes.url || null);
++  try {
++    const latestRes = await fetchWithTimeout(
++      fetchFn,
++      MAGPIE_RELEASES_WEB_URL,
++      {
++        headers: {
++          Accept: "text/html",
++          "User-Agent": MAGPIE_USER_AGENT,
++        },
++        redirect: "manual",
++        cache: "no-store",
++      },
++      12_000,
++    );
 +
-+  if (!tagName && latestRes.ok) {
-+    const body = await latestRes.text();
-+    const bodyMatch = body.match(/\/yetone\/magpie-releases\/releases\/tag\/([^"/?#<]+)/i);
-+    if (bodyMatch?.[1]) {
-+      try {
-+        tagName = decodeURIComponent(bodyMatch[1]).trim() || null;
-+      } catch {
-+        tagName = bodyMatch[1].trim() || null;
++    tagName =
++      extractTagFromReleaseLocation(latestRes.headers.get("location")) ??
++      extractTagFromReleaseLocation(latestRes.url || null);
++
++    if (!tagName && latestRes.ok) {
++      const body = await latestRes.text();
++      const bodyMatch = body.match(/\/yetone\/magpie-releases\/releases\/tag\/([^"/?#<]+)/i);
++      if (bodyMatch?.[1]) {
++        try {
++          tagName = decodeURIComponent(bodyMatch[1]).trim() || null;
++        } catch {
++          tagName = bodyMatch[1].trim() || null;
++        }
 +      }
 +    }
++
++    if (!tagName) {
++      throw new Error(`GitHub Releases web HTTP ${latestRes.status}`);
++    }
++  } catch (err) {
++    webErr = err;
++    if (!options.allowCurlFallback) throw err;
++    tagName = await resolveLatestTagViaCurl(options.platform);
 +  }
 +
 +  if (!tagName) {
-+    throw new Error(`GitHub Releases web HTTP ${latestRes.status}`);
++    throw webErr ?? new Error("无法解析 Magpie 最新版本标签");
 +  }
 +
 +  const encodedTag = encodeURIComponent(tagName);
 +  const releaseUrl = `https://github.com/yetone/magpie-releases/releases/tag/${encodedTag}`;
++  const shaUrl = `https://github.com/yetone/magpie-releases/releases/download/${encodedTag}/SHA256SUMS`;
++  const expandedUrl = `https://github.com/yetone/magpie-releases/releases/expanded_assets/${encodedTag}`;
 +
-+  const shaRes = await fetchFn(
-+    `https://github.com/yetone/magpie-releases/releases/download/${encodedTag}/SHA256SUMS`,
-+    {
-+      headers: {
-+        Accept: "text/plain",
-+        "User-Agent": "DartBin-Pi/0.1.1",
++  let shaText: string | null = null;
++  try {
++    const shaRes = await fetchWithTimeout(
++      fetchFn,
++      shaUrl,
++      {
++        headers: {
++          Accept: "text/plain",
++          "User-Agent": MAGPIE_USER_AGENT,
++        },
++        cache: "no-store",
 +      },
-+      signal,
-+      cache: "no-store",
-+    },
-+  );
-+  if (shaRes.ok) {
-+    const shaText = await shaRes.text();
++      12_000,
++    );
++    if (shaRes.ok) {
++      shaText = await shaRes.text();
++    }
++  } catch {
++    if (options.allowCurlFallback) {
++      try {
++        shaText = await fetchTextViaCurl(shaUrl, options.platform);
++      } catch {
++        shaText = null;
++      }
++    }
++  }
++
++  if (shaText) {
 +    const assets = parseSha256SumsManifest(shaText, tagName);
 +    if (assets.length > 0) {
 +      return {
@@ -67237,21 +67540,29 @@ index 00000000..eb0b1d1e
 +    }
 +  }
 +
-+  const expandedRes = await fetchFn(
-+    `https://github.com/yetone/magpie-releases/releases/expanded_assets/${encodedTag}`,
-+    {
-+      headers: {
-+        Accept: "text/html",
-+        "User-Agent": "DartBin-Pi/0.1.1",
++  let html: string;
++  try {
++    const expandedRes = await fetchWithTimeout(
++      fetchFn,
++      expandedUrl,
++      {
++        headers: {
++          Accept: "text/html",
++          "User-Agent": MAGPIE_USER_AGENT,
++        },
++        cache: "no-store",
 +      },
-+      signal,
-+      cache: "no-store",
-+    },
-+  );
-+  if (!expandedRes.ok) {
-+    throw new Error(`GitHub Releases expanded assets HTTP ${expandedRes.status}`);
++      12_000,
++    );
++    if (!expandedRes.ok) {
++      throw new Error(`GitHub Releases expanded assets HTTP ${expandedRes.status}`);
++    }
++    html = await expandedRes.text();
++  } catch (err) {
++    if (!options.allowCurlFallback) throw err;
++    html = await fetchTextViaCurl(expandedUrl, options.platform);
 +  }
-+  const html = await expandedRes.text();
++
 +  const assets = parseExpandedAssetsHtml(html, tagName);
 +  if (assets.length === 0) {
 +    throw new Error(`GitHub Releases assets missing for ${tagName}`);
@@ -67272,8 +67583,8 @@ index 00000000..eb0b1d1e
 +  fetchImpl?: typeof fetch;
 +} = { installedVersion: null }): Promise<MagpieReleaseCheck> {
 +  const fetchFn = options.fetchImpl ?? fetch;
-+  const controller = new AbortController();
-+  const timer = setTimeout(() => controller.abort(), 15_000);
++  const allowCurlFallback = options.fetchImpl === undefined;
++  const platform = options.platform ?? process.platform;
 +  try {
 +    const githubToken =
 +      typeof process !== "undefined"
@@ -67281,7 +67592,7 @@ index 00000000..eb0b1d1e
 +        : "";
 +    const apiHeaders: Record<string, string> = {
 +      Accept: "application/vnd.github+json",
-+      "User-Agent": "DartBin-Pi/0.1.1",
++      "User-Agent": MAGPIE_USER_AGENT,
 +    };
 +    if (githubToken) {
 +      apiHeaders.Authorization = `Bearer ${githubToken}`;
@@ -67291,26 +67602,30 @@ index 00000000..eb0b1d1e
 +    let apiError: Error | null = null;
 +
 +    try {
-+      const res = await fetchFn(MAGPIE_RELEASES_API_URL, {
-+        headers: apiHeaders,
-+        signal: controller.signal,
-+        cache: "no-store",
-+      });
++      const res = await fetchWithTimeout(
++        fetchFn,
++        MAGPIE_RELEASES_API_URL,
++        {
++          headers: apiHeaders,
++          cache: "no-store",
++        },
++        8_000,
++      );
 +      if (res.ok) {
 +        data = (await res.json()) as Record<string, unknown>;
 +      } else {
 +        apiError = new Error(`GitHub Releases HTTP ${res.status}`);
 +      }
 +    } catch (err) {
-+      if (controller.signal.aborted) {
-+        throw err;
-+      }
 +      apiError = err instanceof Error ? err : new Error(errorMessage(err));
 +    }
 +
 +    if (!data) {
 +      try {
-+        data = await fetchMagpieReleaseViaGitHubWeb(fetchFn, controller.signal);
++        data = await fetchMagpieReleaseViaGitHubWeb(fetchFn, {
++          allowCurlFallback,
++          platform,
++        });
 +      } catch (fallbackErr) {
 +        if (apiError) {
 +          throw new Error(`${apiError.message}; fallback failed: ${errorMessage(fallbackErr)}`);
@@ -67328,7 +67643,7 @@ index 00000000..eb0b1d1e
 +      (typeof data.html_url === "string" && data.html_url) ||
 +      "https://github.com/yetone/magpie-releases/releases/latest";
 +    const publishedAt = typeof data.published_at === "string" ? data.published_at : null;
-+    const { assetName, assetUrl, assetSha256 } = pickMagpieReleaseAsset(data, options.platform, options.arch);
++    const { assetName, assetUrl, assetSha256 } = pickMagpieReleaseAsset(data, platform, options.arch);
 +
 +    const updateAvailable = Boolean(
 +      options.installedVersion &&
@@ -67358,8 +67673,6 @@ index 00000000..eb0b1d1e
 +      publishedAt: null,
 +      error: errorMessage(err),
 +    };
-+  } finally {
-+    clearTimeout(timer);
 +  }
 +}
 +
@@ -67375,18 +67688,21 @@ index 00000000..eb0b1d1e
 +  return join(home, ".local", "bin", "magpie");
 +}
 +
-+async function downloadOfficialMagpieBinary(options: {
++export async function downloadOfficialMagpieBinary(options: {
 +  targetPath?: string;
 +  platform?: NodeJS.Platform;
 +  arch?: string;
 +  fetchImpl?: typeof fetch;
 +} = {}): Promise<{ binaryPath: string; version: string | null }> {
 +  const fetchFn = options.fetchImpl ?? fetch;
++  const allowCurlFallback = options.fetchImpl === undefined;
++  const platform = options.platform ?? process.platform;
 +  const release = await checkMagpieLatestRelease({
 +    installedVersion: null,
-+    platform: options.platform,
++    platform,
 +    arch: options.arch,
-+    fetchImpl: fetchFn,
++    // Keep `undefined` when no custom fetchImpl was supplied so curl fallback stays enabled.
++    fetchImpl: options.fetchImpl,
 +  });
 +  if (release.error) {
 +    throw new Error(`无法获取官方发布版本信息：${release.error}`);
@@ -67395,41 +67711,101 @@ index 00000000..eb0b1d1e
 +    throw new Error("未在 yetone/magpie-releases 中找到匹配当前系统架构的官方安装包。");
 +  }
 +
-+  const res = await fetchFn(release.assetUrl, {
-+    headers: { "User-Agent": "DartBin-Pi/0.1.1" },
-+  });
-+  if (!res.ok) {
-+    throw new Error(`下载 Magpie 官方二进制失败（HTTP ${res.status}）`);
-+  }
-+  const bytes = Buffer.from(await res.arrayBuffer());
-+  if (bytes.length < 1024 * 100) {
-+    throw new Error("下载的二进制文件体积异常，已中止安装。");
-+  }
-+  if (release.assetSha256) {
-+    const digest = createHash("sha256").update(bytes).digest("hex").toLowerCase();
-+    if (digest !== release.assetSha256.toLowerCase()) {
-+      const expectedShort = sliceText(release.assetSha256, 0, 12);
-+      const actualShort = sliceText(digest, 0, 12);
-+      throw new Error(`SHA-256 签名校验未通过（期望 ${expectedShort}…，实际 ${actualShort}…）`);
++  const targetPath = options.targetPath ?? defaultManagedBinaryInstallPath(platform);
++  try {
++    mkdirSync(dirname(targetPath), { recursive: true });
++  } catch (err) {
++    const code = (err as NodeJS.ErrnoException | null)?.code;
++    if (code === "EACCES" || code === "EPERM") {
++      throw new Error(`无权创建或写入安装目录（${dirname(targetPath)}）：${errorMessage(err)}`);
 +    }
++    throw err;
 +  }
 +
-+  const targetPath = options.targetPath ?? defaultManagedBinaryInstallPath(options.platform);
-+  mkdirSync(dirname(targetPath), { recursive: true });
 +  const tmpPath = `${targetPath}.download-${process.pid}-${Date.now()}`;
-+  try {
-+    writeFileSync(tmpPath, bytes);
-+    if ((options.platform ?? process.platform) !== "win32") {
-+      chmodSync(tmpPath, 0o755);
-+    }
-+    await replaceBinaryAtomically(tmpPath, targetPath, {
-+      platform: options.platform ?? process.platform,
-+    });
-+  } catch (err) {
++  const removeTmp = () => {
 +    try {
 +      if (existsSync(tmpPath)) unlinkSync(tmpPath);
 +    } catch {
 +      // Ignore cleanup errors.
++    }
++  };
++
++  try {
++    let downloaded = false;
++    let lastDownloadErr: unknown = null;
++
++    for (let attempt = 1; attempt <= 2; attempt += 1) {
++      try {
++        const res = await fetchWithTimeout(
++          fetchFn,
++          release.assetUrl,
++          { headers: { "User-Agent": MAGPIE_USER_AGENT } },
++          180_000,
++        );
++        if (!res.ok) {
++          throw new Error(`下载 Magpie 官方二进制失败（HTTP ${res.status}）`);
++        }
++        if (res.body) {
++          await pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), createWriteStream(tmpPath));
++        } else {
++          const bytes = Buffer.from(await res.arrayBuffer());
++          writeFileSync(tmpPath, bytes);
++        }
++        downloaded = true;
++        break;
++      } catch (err) {
++        removeTmp();
++        lastDownloadErr = err;
++        const code = (err as NodeJS.ErrnoException | null)?.code;
++        if (code === "EACCES" || code === "EPERM") {
++          throw new Error(`无权写入安装目录（${dirname(targetPath)}）：${errorMessage(err)}`);
++        }
++        if (attempt < 2) {
++          await new Promise((resolveDelay) => setTimeout(resolveDelay, 1200));
++        }
++      }
++    }
++
++    if (!downloaded && allowCurlFallback) {
++      try {
++        await downloadFileViaCurl(release.assetUrl, tmpPath, platform);
++        downloaded = true;
++      } catch (curlErr) {
++        removeTmp();
++        throw new Error(
++          `下载 Magpie 官方二进制失败：${errorMessage(lastDownloadErr)}；系统 curl 回退也失败：${errorMessage(curlErr)}`,
++        );
++      }
++    }
++
++    if (!downloaded) {
++      throw lastDownloadErr ?? new Error("下载 Magpie 官方二进制失败");
++    }
++
++    const fileSize = statSync(tmpPath).size;
++    if (fileSize < 1024 * 100) {
++      throw new Error("下载的二进制文件体积异常，已中止安装。");
++    }
++    if (release.assetSha256) {
++      const digest = await computeFileSha256(tmpPath);
++      if (digest !== release.assetSha256.toLowerCase()) {
++        const expectedShort = sliceText(release.assetSha256, 0, 12);
++        const actualShort = sliceText(digest, 0, 12);
++        throw new Error(`SHA-256 签名校验未通过（期望 ${expectedShort}…，实际 ${actualShort}…）`);
++      }
++    }
++
++    if (platform !== "win32") {
++      chmodSync(tmpPath, 0o755);
++    }
++    await replaceBinaryAtomically(tmpPath, targetPath, { platform });
++    await clearMacQuarantineAttribute(targetPath, platform);
++  } catch (err) {
++    removeTmp();
++    const code = (err as NodeJS.ErrnoException | null)?.code;
++    if (code === "EACCES" || code === "EPERM") {
++      throw new Error(`无权写入目标路径（${targetPath}）：${errorMessage(err)}`);
 +    }
 +    throw err;
 +  }
