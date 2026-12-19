@@ -1293,23 +1293,25 @@ index 9902b0e4..5a1db679 100644
      }
 diff --git a/app/api/plugins/magpie/route.ts b/app/api/plugins/magpie/route.ts
 new file mode 100644
-index 00000000..7c1ab7c7
+index 00000000..a8ce18cc
 --- /dev/null
 +++ b/app/api/plugins/magpie/route.ts
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,161 @@
 +import { NextResponse } from "next/server";
 +import { cwdAccessRefusal } from "@/lib/file-access";
 +import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 +import { errorMessage } from "@/lib/errors";
 +import {
++  cancelMagpieBackgroundTask,
 +  checkMagpieLatestRelease,
 +  cleanMagpieConflicts,
++  getMagpieTaskSnapshot,
++  importLocalMagpieBinary,
 +  inspectMagpieStatus,
-+  installOrAdoptMagpieEngine,
 +  setMagpiePluginEnabled,
++  startMagpieBackgroundTask,
 +  startMagpieGateway,
 +  syncMagpieGatewayModelsToStore,
-+  upgradeMagpieEngine,
 +} from "@/lib/dartbin/magpie-plugin";
 +
 +export const dynamic = "force-dynamic";
@@ -1318,6 +1320,8 @@ index 00000000..7c1ab7c7
 +  | "check-update"
 +  | "install"
 +  | "upgrade"
++  | "import-local"
++  | "cancel-task"
 +  | "enable"
 +  | "disable"
 +  | "start-gateway"
@@ -1327,13 +1331,17 @@ index 00000000..7c1ab7c7
 +export async function GET(req: Request) {
 +  const { searchParams } = new URL(req.url);
 +  const cwd = searchParams.get("cwd") ?? "";
++  const taskOnly = searchParams.get("taskOnly") === "1";
 +  try {
++    if (taskOnly) {
++      return NextResponse.json({ task: getMagpieTaskSnapshot() });
++    }
 +    if (cwd) {
 +      const refused = await cwdAccessRefusal(cwd);
 +      if (refused) return refused;
 +    }
 +    const status = await inspectMagpieStatus();
-+    return NextResponse.json({ status });
++    return NextResponse.json({ status, task: getMagpieTaskSnapshot() });
 +  } catch (error) {
 +    return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
 +  }
@@ -1351,6 +1359,8 @@ index 00000000..7c1ab7c7
 +    const body = (await req.json()) as {
 +      action?: MagpiePluginAction;
 +      cwd?: string;
++      sourcePath?: string;
++      expectedSha256?: string;
 +    };
 +    const cwd = typeof body.cwd === "string" ? body.cwd : "";
 +    if (cwd) {
@@ -1380,15 +1390,33 @@ index 00000000..7c1ab7c7
 +        });
 +      }
 +      case "install": {
-+        const res = await installOrAdoptMagpieEngine({ cwd });
-+        return NextResponse.json(res);
++        const task = startMagpieBackgroundTask("install", { cwd });
++        const status = await inspectMagpieStatus();
++        return NextResponse.json({ task, status }, { status: task.running ? 202 : 200 });
 +      }
 +      case "upgrade": {
-+        const res = await upgradeMagpieEngine({ cwd });
-+        const release = await checkMagpieLatestRelease({
-+          installedVersion: res.status.installedVersion,
++        const task = startMagpieBackgroundTask("upgrade", { cwd });
++        const status = await inspectMagpieStatus();
++        return NextResponse.json({ task, status }, { status: task.running ? 202 : 200 });
++      }
++      case "cancel-task": {
++        const task = cancelMagpieBackgroundTask();
++        const status = await inspectMagpieStatus();
++        return NextResponse.json({
++          task,
++          status,
++          message: task.stage === "cancelled" ? "已取消当前安装任务" : "当前没有进行中的安装任务",
 +        });
-+        return NextResponse.json({ ...res, release });
++      }
++      case "import-local": {
++        const sourcePath = typeof body.sourcePath === "string" ? body.sourcePath : "";
++        const expectedSha256 = typeof body.expectedSha256 === "string" ? body.expectedSha256 : undefined;
++        const res = await importLocalMagpieBinary({
++          sourcePath,
++          expectedSha256,
++          cwd,
++        });
++        return NextResponse.json({ ...res, task: getMagpieTaskSnapshot() });
 +      }
 +      case "enable": {
 +        const status = await setMagpiePluginEnabled(true, { cwd });
@@ -50721,15 +50749,15 @@ index 00000000..746e49e4
 +}
 diff --git a/components/dartbin/MagpiePluginPanel.tsx b/components/dartbin/MagpiePluginPanel.tsx
 new file mode 100644
-index 00000000..0a7b0db3
+index 00000000..54b273cc
 --- /dev/null
 +++ b/components/dartbin/MagpiePluginPanel.tsx
-@@ -0,0 +1,722 @@
+@@ -0,0 +1,1024 @@
 +"use client";
 +
 +import { useCallback, useEffect, useRef, useState } from "react";
 +import { sendAgentCommand } from "@/lib/agent-client";
-+import { openExternal } from "@/lib/desktop-native";
++import { isTauriDesktop, openExternal, selectFilesNative } from "@/lib/desktop-native";
 +import { shortenPath } from "@/lib/display-path";
 +import { errorMessage } from "@/lib/errors";
 +import { readJsonOrThrow } from "@/lib/fetch-json";
@@ -50738,6 +50766,7 @@ index 00000000..0a7b0db3
 +import type {
 +  MagpiePluginStatus,
 +  MagpieReleaseCheck,
++  MagpieTaskSnapshot,
 +} from "@/lib/dartbin/magpie-plugin";
 +import { notifyModelsCatalogRefreshed } from "./ModelRefreshControls";
 +import {
@@ -50760,10 +50789,14 @@ index 00000000..0a7b0db3
 +
 +export const MAGPIE_FEATURED_KEY = "dartbin:magpie";
 +
++const MAGPIE_RELEASES_FALLBACK_URL = "https://github.com/yetone/magpie-releases/releases/latest";
++
 +type MagpieAction =
 +  | "check-update"
 +  | "install"
 +  | "upgrade"
++  | "import-local"
++  | "cancel-task"
 +  | "enable"
 +  | "disable"
 +  | "start-gateway"
@@ -50778,6 +50811,14 @@ index 00000000..0a7b0db3
 +  summary: string;
 +  installBtn: string;
 +  installingBtn: string;
++  importLocalBtn: string;
++  importingBtn: string;
++  openDownloadPageBtn: string;
++  cancelBtn: string;
++  retryBtn: string;
++  importPathPlaceholder: string;
++  importConfirmBtn: string;
++  downloadSlowHint: string;
 +  adoptBtn: string;
 +  checkBtn: string;
 +  checkingBtn: string;
@@ -50832,6 +50873,14 @@ index 00000000..0a7b0db3
 +      "将本地模型（Qwen / Ollama / LM Studio / vLLM）与云端主力订阅池化在统一本地网关后：本地模型零成本做每轮意图分流（Intent Routing），复杂任务自动切旗舰模型，额度耗尽无感切号兜底。",
 +    installBtn: "一键安装并接入",
 +    installingBtn: "安装中…",
++    importLocalBtn: "导入本地安装包",
++    importingBtn: "导入中…",
++    openDownloadPageBtn: "打开官方下载页",
++    cancelBtn: "取消",
++    retryBtn: "重试安装",
++    importPathPlaceholder: "粘贴本地 magpie 可执行文件完整路径…",
++    importConfirmBtn: "导入并接入",
++    downloadSlowHint: "网络较慢或无代理时会自动尝试 SHA-256 校验镜像，也可浏览器下载官方二进制后直接导入。",
 +    adoptBtn: "一键启用接入",
 +    checkBtn: "检测新版本",
 +    checkingBtn: "检测中…",
@@ -50885,6 +50934,14 @@ index 00000000..0a7b0db3
 +      "將本機模型（Qwen / Ollama / LM Studio / vLLM）與雲端訂閱池化在統一本機閘道後：本機模型零成本做意圖分流，額度耗盡無感自動切號兜底。",
 +    installBtn: "一鍵安裝並接入",
 +    installingBtn: "安裝中…",
++    importLocalBtn: "匯入本機安裝檔",
++    importingBtn: "匯入中…",
++    openDownloadPageBtn: "開啟官方下載頁",
++    cancelBtn: "取消",
++    retryBtn: "重試安裝",
++    importPathPlaceholder: "貼上本機 magpie 執行檔完整路徑…",
++    importConfirmBtn: "匯入並接入",
++    downloadSlowHint: "網路較慢或無代理時會自動嘗試 SHA-256 校驗鏡像，也可瀏覽器下載後直接匯入。",
 +    adoptBtn: "一鍵啟用接入",
 +    checkBtn: "檢查新版本",
 +    checkingBtn: "檢查中…",
@@ -50938,6 +50995,14 @@ index 00000000..0a7b0db3
 +      "Pools local models (Qwen / Ollama / LM Studio / vLLM) and cloud plans behind one local gateway: zero-cost local intent routing per turn, automatic quota failover, and native session cache affinity.",
 +    installBtn: "Install & Connect",
 +    installingBtn: "Installing…",
++    importLocalBtn: "Import Local Binary",
++    importingBtn: "Importing…",
++    openDownloadPageBtn: "Open Official Downloads",
++    cancelBtn: "Cancel",
++    retryBtn: "Retry Install",
++    importPathPlaceholder: "Paste full path to local magpie binary…",
++    importConfirmBtn: "Import & Connect",
++    downloadSlowHint: "Automatically falls back to SHA-256-verified mirrors if direct GitHub download stalls, or import a browser-downloaded binary.",
 +    adoptBtn: "Enable Wiring",
 +    checkBtn: "Check Updates",
 +    checkingBtn: "Checking…",
@@ -50984,15 +51049,22 @@ index 00000000..0a7b0db3
 +  },
 +};
 +
++function formatTransferBytes(bytes: number): string {
++  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
++  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
++  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
++}
++
 +export interface MagpiePluginController {
 +  status: MagpiePluginStatus | null;
 +  release: MagpieReleaseCheck | null;
++  task: MagpieTaskSnapshot | null;
 +  loading: boolean;
 +  busyAction: MagpieAction | null;
 +  message: string | null;
 +  error: string | null;
 +  reloadStatus: () => Promise<void>;
-+  runAction: (action: MagpieAction) => Promise<void>;
++  runAction: (action: MagpieAction, payload?: { sourcePath?: string; expectedSha256?: string }) => Promise<void>;
 +}
 +
 +export function useMagpiePluginController({
@@ -51008,6 +51080,7 @@ index 00000000..0a7b0db3
 +}): MagpiePluginController {
 +  const [status, setStatus] = useState<MagpiePluginStatus | null>(null);
 +  const [release, setRelease] = useState<MagpieReleaseCheck | null>(null);
++  const [task, setTask] = useState<MagpieTaskSnapshot | null>(null);
 +  const [loading, setLoading] = useState(true);
 +  const [busyAction, setBusyAction] = useState<MagpieAction | null>(null);
 +  const [message, setMessage] = useState<string | null>(null);
@@ -51015,33 +51088,120 @@ index 00000000..0a7b0db3
 +
 +  const autoCleanedRef = useRef(false);
 +  const autoCheckedVerRef = useRef<string | null>(null);
++  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
++  const unmountedRef = useRef(false);
++  const lastHandledTaskIdRef = useRef<string | null>(null);
++
++  const stopPolling = useCallback(() => {
++    if (pollTimerRef.current) {
++      clearTimeout(pollTimerRef.current);
++      pollTimerRef.current = null;
++    }
++  }, []);
++
++  const refreshFullAfterTask = useCallback(async () => {
++    try {
++      const res = await fetch(`/api/plugins/magpie?cwd=${encodeURIComponent(cwd)}`, {
++        cache: "no-store",
++      });
++      const data = await readJsonOrThrow<{ status: MagpiePluginStatus; task?: MagpieTaskSnapshot }>(res);
++      if (unmountedRef.current) return;
++      setStatus(data.status);
++      if (data.task) setTask(data.task);
++      notifyModelsCatalogRefreshed();
++      await onPluginsChanged?.();
++      if (sessionId) {
++        try {
++          await sendAgentCommand(sessionId, { type: "reload" });
++          onReloaded?.();
++        } catch {
++          // Best-effort session reload.
++        }
++      }
++    } catch (err) {
++      if (!unmountedRef.current) setError(errorMessage(err));
++    }
++  }, [cwd, onPluginsChanged, onReloaded, sessionId]);
++
++  const startPolling = useCallback(() => {
++    stopPolling();
++    const tick = async () => {
++      if (unmountedRef.current) return;
++      try {
++        const res = await fetch("/api/plugins/magpie?taskOnly=1", { cache: "no-store" });
++        const data = await readJsonOrThrow<{ task: MagpieTaskSnapshot }>(res);
++        if (unmountedRef.current) return;
++        const nextTask = data.task;
++        setTask(nextTask);
++        if (nextTask.running) {
++          pollTimerRef.current = setTimeout(() => void tick(), 600);
++          return;
++        }
++        setBusyAction(null);
++        if (nextTask.id && lastHandledTaskIdRef.current !== nextTask.id) {
++          lastHandledTaskIdRef.current = nextTask.id;
++          if (nextTask.stage === "completed") {
++            setError(null);
++            if (nextTask.message) setMessage(nextTask.message);
++            await refreshFullAfterTask();
++          } else if (nextTask.stage === "failed") {
++            setMessage(null);
++            setError(nextTask.error || "安装失败");
++          } else if (nextTask.stage === "cancelled") {
++            setError(null);
++            setMessage(nextTask.message || "已取消安装任务");
++          }
++        }
++      } catch {
++        if (!unmountedRef.current) {
++          pollTimerRef.current = setTimeout(() => void tick(), 1200);
++        }
++      }
++    };
++    pollTimerRef.current = setTimeout(() => void tick(), 500);
++  }, [refreshFullAfterTask, stopPolling]);
 +
 +  const runAction = useCallback(
-+    async (action: MagpieAction) => {
++    async (action: MagpieAction, payload?: { sourcePath?: string; expectedSha256?: string }) => {
 +      setBusyAction(action);
-+      if (action !== "check-update") {
++      if (action !== "check-update" && action !== "cancel-task") {
 +        setMessage(null);
 +      }
-+      setError(null);
++      if (action !== "cancel-task") {
++        setError(null);
++      }
 +      try {
 +        const res = await fetch("/api/plugins/magpie", {
 +          method: "POST",
 +          headers: { "Content-Type": "application/json" },
-+          body: JSON.stringify({ action, cwd }),
++          body: JSON.stringify({ action, cwd, ...(payload ?? {}) }),
 +        });
 +        const data = await readJsonOrThrow<{
 +          status?: MagpiePluginStatus;
 +          release?: MagpieReleaseCheck;
++          task?: MagpieTaskSnapshot;
 +          message?: string;
 +        }>(res);
++        if (unmountedRef.current) return;
 +        if (data.status) setStatus(data.status);
 +        if (data.release) setRelease(data.release);
++        if (data.task) setTask(data.task);
 +        if (data.message) setMessage(data.message);
++
++        if ((action === "install" || action === "upgrade") && data.task?.running) {
++          startPolling();
++          return;
++        }
++        if (action === "cancel-task") {
++          stopPolling();
++          setBusyAction(null);
++          return;
++        }
 +
 +        if (action !== "check-update") {
 +          notifyModelsCatalogRefreshed();
 +          await onPluginsChanged?.();
-+          if (sessionId && (action === "install" || action === "upgrade" || action === "enable" || action === "disable")) {
++          if (sessionId && (action === "import-local" || action === "enable" || action === "disable")) {
 +            try {
 +              await sendAgentCommand(sessionId, { type: "reload" });
 +              onReloaded?.();
@@ -51050,24 +51210,37 @@ index 00000000..0a7b0db3
 +            }
 +          }
 +        }
-+      } catch (err) {
-+        setError(errorMessage(err));
-+      } finally {
 +        setBusyAction(null);
++      } catch (err) {
++        if (!unmountedRef.current) {
++          setError(errorMessage(err));
++          setBusyAction(null);
++        }
 +      }
 +    },
-+    [cwd, onPluginsChanged, onReloaded, sessionId],
++    [cwd, onPluginsChanged, onReloaded, sessionId, startPolling, stopPolling],
 +  );
 +
 +  const reloadStatus = useCallback(async () => {
 +    setLoading(true);
-+    setError(null);
 +    try {
 +      const res = await fetch(`/api/plugins/magpie?cwd=${encodeURIComponent(cwd)}`, {
 +        cache: "no-store",
 +      });
-+      const data = await readJsonOrThrow<{ status: MagpiePluginStatus }>(res);
++      const data = await readJsonOrThrow<{ status: MagpiePluginStatus; task?: MagpieTaskSnapshot }>(res);
++      if (unmountedRef.current) return;
 +      setStatus(data.status);
++      if (data.task) {
++        setTask(data.task);
++        if (data.task.running) {
++          setBusyAction(data.task.action ?? "install");
++          startPolling();
++          return;
++        }
++        if (data.task.stage === "failed" && data.task.error && !data.status.binaryInstalled) {
++          setError(data.task.error);
++        }
++      }
 +
 +      // Automatically clean conflicting third-party packages or broken legacy relative paths once.
 +      if (!autoCleanedRef.current && data.status.conflicts.length > 0) {
@@ -51086,19 +51259,25 @@ index 00000000..0a7b0db3
 +        void runAction("check-update");
 +      }
 +    } catch (err) {
-+      setError(errorMessage(err));
++      if (!unmountedRef.current) setError(errorMessage(err));
 +    } finally {
-+      setLoading(false);
++      if (!unmountedRef.current) setLoading(false);
 +    }
-+  }, [cwd, runAction]);
++  }, [cwd, runAction, startPolling]);
 +
 +  useEffect(() => {
++    unmountedRef.current = false;
 +    void reloadStatus();
-+  }, [reloadStatus]);
++    return () => {
++      unmountedRef.current = true;
++      stopPolling();
++    };
++  }, [reloadStatus, stopPolling]);
 +
 +  return {
 +    status,
 +    release,
++    task,
 +    loading,
 +    busyAction,
 +    message,
@@ -51193,7 +51372,9 @@ index 00000000..0a7b0db3
 +}) {
 +  const { locale } = useI18n();
 +  const copy = COPY[locale] ?? COPY.en;
-+  const { status, release, loading, busyAction, message, error, runAction } = controller;
++  const { status, release, task, loading, busyAction, message, error, runAction } = controller;
++  const [webImportOpen, setWebImportOpen] = useState(false);
++  const [webImportPath, setWebImportPath] = useState("");
 +
 +  if (loading && !status) {
 +    return (
@@ -51208,7 +51389,34 @@ index 00000000..0a7b0db3
 +  const isInstalledOrWired = Boolean(status?.binaryInstalled || status?.wiredInModels || status?.paused);
 +  const isEnabled = Boolean(status?.wiredInModels);
 +  const updateAvailable = Boolean(release?.updateAvailable && release.latestVersion);
-+  const busy = busyAction !== null;
++  const taskRunning = Boolean(task?.running);
++  const busy = busyAction !== null || taskRunning;
++  const downloadPercent =
++    task && task.totalBytes > 0
++      ? Math.min(100, Math.round((task.downloadedBytes / task.totalBytes) * 100))
++      : null;
++
++  const handleImportLocalClick = async () => {
++    if (isTauriDesktop()) {
++      const isWin = typeof navigator !== "undefined" && /windows/i.test(navigator.userAgent);
++      try {
++        const picked = await selectFilesNative({
++          multiple: false,
++          title: copy.importLocalBtn,
++          filters: isWin ? [{ name: "Magpie CLI Executable", extensions: ["exe"] }] : undefined,
++        });
++        if (picked[0]) {
++          await runAction("import-local", { sourcePath: picked[0] });
++        }
++      } catch {
++        setWebImportOpen(true);
++      }
++      return;
++    }
++    setWebImportOpen((open) => !open);
++  };
++
++  const downloadPageUrl = release?.releaseUrl || MAGPIE_RELEASES_FALLBACK_URL;
 +
 +  const statusText = !status
 +    ? copy.statusNotInstalled
@@ -51240,14 +51448,26 @@ index 00000000..0a7b0db3
 +
 +          <ConfigDetailActions>
 +            {!isInstalledOrWired ? (
-+              <ConfigButton
-+                size="small"
-+                variant="primary"
-+                disabled={busy}
-+                onClick={() => void runAction("install")}
-+              >
-+                {busyAction === "install" ? copy.installingBtn : copy.installBtn}
-+              </ConfigButton>
++              <>
++                <ConfigButton
++                  size="small"
++                  variant="primary"
++                  disabled={busy}
++                  onClick={() => void runAction("install")}
++                >
++                  {busyAction === "install" || (taskRunning && task?.action === "install")
++                    ? copy.installingBtn
++                    : copy.installBtn}
++                </ConfigButton>
++                <ConfigButton
++                  size="small"
++                  variant="secondary"
++                  disabled={busy}
++                  onClick={() => void handleImportLocalClick()}
++                >
++                  {busyAction === "import-local" ? copy.importingBtn : copy.importLocalBtn}
++                </ConfigButton>
++              </>
 +            ) : (
 +              <>
 +                {!status?.wiredInModels && !status?.paused && status?.binaryInstalled && (
@@ -51434,14 +51654,124 @@ index 00000000..0a7b0db3
 +        </div>
 +      )}
 +
++      {taskRunning && task && (
++        <div
++          style={{
++            display: "flex",
++            flexDirection: "column",
++            gap: 8,
++            padding: "10px 12px",
++            borderRadius: 8,
++            border: "1px solid var(--border)",
++            background: "var(--surface-hover, rgba(128,128,128,0.06))",
++          }}
++        >
++          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
++            <span style={{ fontSize: 12, color: "var(--text)" }}>
++              {task.message || copy.installingBtn}
++              {task.sourceLabel ? ` · ${task.sourceLabel}` : ""}
++            </span>
++            <ConfigButton size="small" variant="secondary" onClick={() => void runAction("cancel-task")}>
++              {copy.cancelBtn}
++            </ConfigButton>
++          </div>
++          <div
++            style={{
++              height: 6,
++              width: "100%",
++              borderRadius: 999,
++              overflow: "hidden",
++              background: "var(--border)",
++            }}
++          >
++            <div
++              style={{
++                height: "100%",
++                width: downloadPercent !== null ? `${downloadPercent}%` : "35%",
++                borderRadius: 999,
++                background: "var(--accent)",
++                transition: "width 200ms ease",
++              }}
++            />
++          </div>
++          {task.stage === "downloading" && (
++            <div style={{ fontSize: 11, color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" }}>
++              {formatTransferBytes(task.downloadedBytes)}
++              {task.totalBytes > 0 ? ` / ${formatTransferBytes(task.totalBytes)}` : ""}
++              {downloadPercent !== null ? ` · ${downloadPercent}%` : ""}
++              {task.bytesPerSec > 0 ? ` · ${formatTransferBytes(task.bytesPerSec)}/s` : ""}
++            </div>
++          )}
++        </div>
++      )}
++
++      {webImportOpen && (
++        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
++          <input
++            type="text"
++            value={webImportPath}
++            onChange={(e) => setWebImportPath(e.target.value)}
++            placeholder={copy.importPathPlaceholder}
++            style={{
++              flex: 1,
++              height: 30,
++              padding: "0 10px",
++              fontSize: 12,
++              borderRadius: 6,
++              border: "1px solid var(--border)",
++              background: "transparent",
++              color: "var(--text)",
++            }}
++          />
++          <ConfigButton
++            size="small"
++            variant="primary"
++            disabled={busy || !webImportPath.trim()}
++            onClick={() => {
++              const target = webImportPath.trim();
++              if (!target) return;
++              setWebImportOpen(false);
++              setWebImportPath("");
++              void runAction("import-local", { sourcePath: target });
++            }}
++          >
++            {copy.importConfirmBtn}
++          </ConfigButton>
++        </div>
++      )}
++
++      {!isInstalledOrWired && !taskRunning && (
++        <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, fontSize: 12, color: "var(--text-muted)" }}>
++          <span>{copy.downloadSlowHint}</span>
++          <ConfigButton size="small" variant="secondary" onClick={() => void openExternal(downloadPageUrl)}>
++            {copy.openDownloadPageBtn}
++          </ConfigButton>
++        </div>
++      )}
++
 +      {message && (
 +        <div style={{ fontSize: 12, color: "var(--success, var(--accent))" }}>
 +          {message}
 +        </div>
 +      )}
 +      {error && (
-+        <div style={{ fontSize: 12, color: "var(--danger)", whiteSpace: "pre-wrap" }}>
-+          {error}
++        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
++          <div style={{ fontSize: 12, color: "var(--danger)", whiteSpace: "pre-wrap" }}>
++            {error}
++          </div>
++          {!taskRunning && (
++            <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
++              <ConfigButton size="small" variant="primary" disabled={busy} onClick={() => void runAction(isInstalledOrWired ? "upgrade" : "install")}>
++                {copy.retryBtn}
++              </ConfigButton>
++              <ConfigButton size="small" variant="secondary" disabled={busy} onClick={() => void handleImportLocalClick()}>
++                {copy.importLocalBtn}
++              </ConfigButton>
++              <ConfigButton size="small" variant="secondary" onClick={() => void openExternal(downloadPageUrl)}>
++                {copy.openDownloadPageBtn}
++              </ConfigButton>
++            </div>
++          )}
 +        </div>
 +      )}
 +    </ConfigDetailStack>
@@ -66267,10 +66597,10 @@ index 00000000..4ed37778
 +}
 diff --git a/lib/dartbin/magpie-plugin.test.mjs b/lib/dartbin/magpie-plugin.test.mjs
 new file mode 100644
-index 00000000..95e703b6
+index 00000000..dad045d2
 --- /dev/null
 +++ b/lib/dartbin/magpie-plugin.test.mjs
-@@ -0,0 +1,422 @@
+@@ -0,0 +1,578 @@
 +import assert from "node:assert/strict";
 +import { createHash } from "node:crypto";
 +import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -66281,18 +66611,26 @@ index 00000000..95e703b6
 +
 +const jiti = createJiti(import.meta.url, { tsconfigPaths: true });
 +const {
++  buildMirrorCandidateUrls,
++  cancelMagpieBackgroundTask,
 +  checkMagpieLatestRelease,
 +  classifyMagpieInstallMethod,
 +  cleanMagpieConflicts,
 +  compareMagpieVersions,
 +  detectMagpieConflicts,
 +  downloadOfficialMagpieBinary,
++  fetchAndStreamToFile,
++  getMagpieTaskSnapshot,
++  hasExpectedBinaryMagic,
 +  inspectMagpieStatus,
 +  parseMacScutilProxyOutput,
 +  parseMagpieVersionOutput,
++  parseOfficialMirrorManifest,
 +  pickMagpieReleaseAsset,
 +  replaceBinaryAtomically,
 +  setMagpiePluginEnabled,
++  startMagpieBackgroundTask,
++  validateLocalMagpieBinary,
 +} = await jiti.import("./magpie-plugin.ts");
 +
 +test("magpie-plugin: parses CLI version output and compares 3/4-part versions", () => {
@@ -66693,21 +67031,173 @@ index 00000000..95e703b6
 +  );
 +  assert.equal(parseMacScutilProxyOutput("  HTTPEnable : 0\n  HTTPSEnable : 0\n"), null);
 +});
++
++test("buildMirrorCandidateUrls requires a pinned 64-hex SHA-256 and parseOfficialMirrorManifest validates schema", () => {
++  const assetUrl = "https://github.com/yetone/magpie-releases/releases/download/v0.1.6763/magpie-cli-windows-amd64.exe";
++  const hash = "a".repeat(64);
++  assert.deepEqual(buildMirrorCandidateUrls(assetUrl, null, ["https://gh-proxy.org/"]), []);
++  assert.deepEqual(buildMirrorCandidateUrls(assetUrl, "not-a-hash", ["https://gh-proxy.org/"]), []);
++  assert.deepEqual(
++    buildMirrorCandidateUrls(assetUrl, hash, ["https://gh-proxy.org", "https://gh-proxy.com/"]),
++    [
++      { label: "gh-proxy.org 镜像", url: `https://gh-proxy.org/${assetUrl}` },
++      { label: "gh-proxy.com 镜像", url: `https://gh-proxy.com/${assetUrl}` },
++    ],
++  );
++
++  assert.deepEqual(
++    parseOfficialMirrorManifest(
++      {
++        version: "v0.1.6763",
++        assets: {
++          "magpie-cli-windows-amd64.exe": {
++            url: "https://cdn.example.com/magpie.exe",
++            sha256: hash,
++            size: 123456,
++          },
++        },
++      },
++      "magpie-cli-windows-amd64.exe",
++    ),
++    {
++      version: "0.1.6763",
++      asset: { url: "https://cdn.example.com/magpie.exe", sha256: hash, size: 123456 },
++    },
++  );
++  assert.equal(
++    parseOfficialMirrorManifest(
++      { assets: { "magpie-cli-windows-amd64.exe": { url: "http://insecure.example/x", sha256: hash } } },
++      "magpie-cli-windows-amd64.exe",
++    ).asset,
++    null,
++  );
++});
++
++test("fetchAndStreamToFile aborts on mid-stream stall and downloadOfficialMagpieBinary falls back to verified mirror", async () => {
++  const tempRoot = mkdtempSync(join(tmpdir(), "dartbin-magpie-stall-"));
++  try {
++    const stalledDest = join(tempRoot, "stalled.bin");
++    const stallingFetch = async () => {
++      const stream = new ReadableStream({
++        start(controller) {
++          controller.enqueue(new Uint8Array([1, 2, 3, 4]));
++          // Intentionally never closes or enqueues further chunks to simulate mid-stream hang.
++        },
++      });
++      return new Response(stream, { status: 200, headers: { "content-length": "1024" } });
++    };
++
++    await assert.rejects(
++      () => fetchAndStreamToFile(stallingFetch, "https://example.com/bin", stalledDest, {
++        stallTimeoutMs: 80,
++        connectTimeoutMs: 500,
++        maxTotalMs: 2000,
++      }),
++      /停滞超时/,
++    );
++
++    const payload = Buffer.alloc(128 * 1024, 0x5a);
++    const sha256 = createHash("sha256").update(payload).digest("hex");
++    const targetPath = join(tempRoot, "magpie.exe");
++    const seenUrls = [];
++
++    const mockFetch = async (url) => {
++      const s = String(url);
++      seenUrls.push(s);
++      if (s.startsWith("https://api.github.com/")) {
++        return new Response("rate limited", { status: 403 });
++      }
++      if (s === "https://github.com/yetone/magpie-releases/releases/latest") {
++        return new Response(null, {
++          status: 302,
++          headers: { location: "https://github.com/yetone/magpie-releases/releases/tag/v0.1.6763" },
++        });
++      }
++      if (s.endsWith("/SHA256SUMS")) {
++        return new Response(`${sha256}  magpie-cli-windows-amd64.exe\n`, { status: 200 });
++      }
++      if (s.startsWith("https://github.com/")) {
++        return new Response("bad gateway", { status: 502 });
++      }
++      if (s.startsWith("https://gh-proxy.org/https://github.com/")) {
++        return new Response(payload, { status: 200, headers: { "content-length": String(payload.length) } });
++      }
++      return new Response("not found", { status: 404 });
++    };
++
++    const res = await downloadOfficialMagpieBinary({
++      targetPath,
++      platform: "win32",
++      arch: "x64",
++      fetchImpl: mockFetch,
++      mirrorPrefixes: ["https://gh-proxy.org/"],
++    });
++    assert.equal(res.sourceLabel, "gh-proxy.org 镜像");
++    assert.deepEqual(readFileSync(targetPath), payload);
++    assert.ok(seenUrls.some((u) => u.startsWith("https://gh-proxy.org/")));
++  } finally {
++    rmSync(tempRoot, { recursive: true, force: true });
++  }
++});
++
++test("validateLocalMagpieBinary checks executable magic bytes and background task cancels cleanly", async () => {
++  const tempRoot = mkdtempSync(join(tmpdir(), "dartbin-magpie-local-"));
++  try {
++    assert.equal(hasExpectedBinaryMagic(new Uint8Array([0x4d, 0x5a, 0x90, 0x00]), "win32"), true);
++    assert.equal(hasExpectedBinaryMagic(new Uint8Array([0xcf, 0xfa, 0xed, 0xfe]), "darwin"), true);
++    assert.equal(hasExpectedBinaryMagic(new Uint8Array([0x7f, 0x45, 0x4c, 0x46]), "linux"), true);
++    assert.equal(hasExpectedBinaryMagic(new Uint8Array([0x3c, 0x68, 0x74, 0x6d]), "win32"), false);
++
++    const badHtml = join(tempRoot, "error.exe");
++    writeFileSync(badHtml, "<html>".padEnd(120 * 1024, " "));
++    assert.throws(() => validateLocalMagpieBinary(badHtml, "win32"), /格式与当前系统不匹配/);
++
++    const goodWin = join(tempRoot, "magpie.exe");
++    const winBuf = Buffer.alloc(120 * 1024, 0);
++    winBuf[0] = 0x4d;
++    winBuf[1] = 0x5a;
++    writeFileSync(goodWin, winBuf);
++    assert.equal(validateLocalMagpieBinary(goodWin, "win32").size, winBuf.length);
++
++    // Start a hanging background task and confirm cancel transitions state cleanly.
++    const hangingFetch = async (_url, init) => {
++      await new Promise((_resolve, reject) => {
++        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
++      });
++      return new Response("never", { status: 200 });
++    };
++    const started = startMagpieBackgroundTask("install", {
++      agentDir: join(tempRoot, "agent"),
++      fetchImpl: hangingFetch,
++    });
++    assert.equal(started.running, true);
++    assert.equal(getMagpieTaskSnapshot().running, true);
++    const cancelled = cancelMagpieBackgroundTask();
++    assert.equal(cancelled.running, false);
++    assert.equal(cancelled.stage, "cancelled");
++  } finally {
++    rmSync(tempRoot, { recursive: true, force: true });
++  }
++});
 diff --git a/lib/dartbin/magpie-plugin.ts b/lib/dartbin/magpie-plugin.ts
 new file mode 100644
-index 00000000..f944ce9a
+index 00000000..74b264fb
 --- /dev/null
 +++ b/lib/dartbin/magpie-plugin.ts
-@@ -0,0 +1,1538 @@
+@@ -0,0 +1,2408 @@
 +import { execFile, spawn } from "node:child_process";
 +import { createHash } from "node:crypto";
 +import {
 +  chmodSync,
++  closeSync,
++  copyFileSync,
 +  createReadStream,
 +  createWriteStream,
 +  existsSync,
 +  mkdirSync,
++  openSync,
 +  readFileSync,
++  readSync,
 +  renameSync,
 +  statSync,
 +  unlinkSync,
@@ -66715,8 +67205,6 @@ index 00000000..f944ce9a
 +} from "node:fs";
 +import { userHome } from "../user-home";
 +import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
-+import { Readable } from "node:stream";
-+import { pipeline } from "node:stream/promises";
 +import { promisify } from "node:util";
 +import { DefaultPackageManager, getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
 +import { invalidateModelRuntimeWithExtensions } from "../model-runtime";
@@ -66733,6 +67221,158 @@ index 00000000..f944ce9a
 +export const MAGPIE_RELEASES_API_URL = "https://api.github.com/repos/yetone/magpie-releases/releases/latest";
 +export const MAGPIE_RELEASES_WEB_URL = "https://github.com/yetone/magpie-releases/releases/latest";
 +export const MAGPIE_HOMEPAGE_URL = "https://github.com/yetone/magpie";
++export const DEFAULT_MAGPIE_MIRROR_MANIFEST_URL = "https://dartbin.online/dartbin-pi/magpie-mirror.json";
++export const DEFAULT_MAGPIE_GITHUB_MIRRORS = [
++  "https://gh-proxy.org/",
++  "https://gh-proxy.com/",
++] as const;
++
++const MAGPIE_MIN_BINARY_BYTES = 100 * 1024;
++const MAGPIE_MAX_BINARY_BYTES = 500 * 1024 * 1024;
++const MAGPIE_DOWNLOAD_CONNECT_TIMEOUT_MS = 15_000;
++const MAGPIE_DOWNLOAD_STALL_TIMEOUT_MS = 25_000;
++const MAGPIE_DOWNLOAD_MAX_TOTAL_MS = 300_000;
++
++export type MagpieTaskStage =
++  | "idle"
++  | "checking"
++  | "downloading"
++  | "verifying"
++  | "installing"
++  | "starting-gateway"
++  | "completed"
++  | "failed"
++  | "cancelled";
++
++export type MagpieTaskAction = "install" | "upgrade" | "import-local";
++
++export interface MagpieTaskSnapshot {
++  id: string | null;
++  action: MagpieTaskAction | null;
++  stage: MagpieTaskStage;
++  running: boolean;
++  message: string | null;
++  error: string | null;
++  sourceLabel: string | null;
++  downloadedBytes: number;
++  totalBytes: number;
++  bytesPerSec: number;
++  version: string | null;
++  startedAt: number | null;
++  updatedAt: number;
++  finishedAt: number | null;
++}
++
++export interface MagpieDownloadProgress {
++  downloadedBytes: number;
++  totalBytes: number;
++  bytesPerSec: number;
++}
++
++interface MagpieMirrorAsset {
++  url: string;
++  sha256: string;
++  size: number | null;
++}
++
++function logMagpie(message: string): void {
++  console.error(`[DartBin Pi][magpie] ${message}`);
++}
++
++function isValidSha256Hex(value: string | null | undefined): value is string {
++  return typeof value === "string" && /^[0-9a-f]{64}$/i.test(value.trim());
++}
++
++function isCancelError(err: unknown): boolean {
++  if (!err || typeof err !== "object") return false;
++  const e = err as { name?: string; message?: string; code?: string };
++  if (e.name === "MagpieTaskCancelledError" || e.code === "MAGPIE_CANCELLED") return true;
++  return false;
++}
++
++function createCancelledError(): Error {
++  const err = new Error("已取消安装任务");
++  err.name = "MagpieTaskCancelledError";
++  (err as NodeJS.ErrnoException).code = "MAGPIE_CANCELLED";
++  return err;
++}
++
++export function resolveMagpieGithubMirrors(
++  env: NodeJS.ProcessEnv = process.env,
++): string[] {
++  const raw = env.DARTBIN_MAGPIE_GITHUB_MIRRORS;
++  if (raw === undefined) return [...DEFAULT_MAGPIE_GITHUB_MIRRORS];
++  const trimmed = raw.trim();
++  if (!trimmed || /^(?:none|off|false|0)$/i.test(trimmed)) return [];
++  return trimmed
++    .split(",")
++    .map((entry) => entry.trim())
++    .filter((entry) => /^https?:\/\//i.test(entry))
++    .map((entry) => (entry.endsWith("/") ? entry : `${entry}/`));
++}
++
++export function buildMirrorCandidateUrls(
++  assetUrl: string,
++  assetSha256: string | null | undefined,
++  mirrorPrefixes: readonly string[] = resolveMagpieGithubMirrors(),
++): Array<{ label: string; url: string }> {
++  if (!assetUrl.startsWith("https://github.com/yetone/magpie-releases/releases/download/")) {
++    return [];
++  }
++  // Never route a binary download through a third-party proxy without a pinned SHA-256.
++  if (!isValidSha256Hex(assetSha256)) {
++    return [];
++  }
++  const out: Array<{ label: string; url: string }> = [];
++  for (const prefix of mirrorPrefixes) {
++    const normalized = prefix.trim();
++    if (!/^https?:\/\//i.test(normalized)) continue;
++    const base = normalized.endsWith("/") ? normalized : `${normalized}/`;
++    let host = base;
++    try {
++      host = new URL(base).host;
++    } catch {
++      // Keep raw prefix as fallback label.
++    }
++    out.push({ label: `${host} 镜像`, url: `${base}${assetUrl}` });
++  }
++  return out;
++}
++
++export function parseOfficialMirrorManifest(
++  payload: unknown,
++  assetName: string | null,
++): { version: string | null; asset: MagpieMirrorAsset | null } {
++  if (!isRecord(payload)) return { version: null, asset: null };
++  const rawVersion = typeof payload.version === "string" ? payload.version.trim() : "";
++  const version = rawVersion ? (parseMagpieVersionOutput(rawVersion) ?? rawVersion.replace(/^v/i, "")) : null;
++  if (!assetName || !isRecord(payload.assets)) {
++    return { version, asset: null };
++  }
++  const rawAsset = payload.assets[assetName];
++  if (!isRecord(rawAsset)) return { version, asset: null };
++  const url = typeof rawAsset.url === "string" ? rawAsset.url.trim() : "";
++  const sha256 = typeof rawAsset.sha256 === "string" ? rawAsset.sha256.trim().toLowerCase() : "";
++  if (!/^https:\/\//i.test(url) || !isValidSha256Hex(sha256)) {
++    return { version, asset: null };
++  }
++  const size = typeof rawAsset.size === "number" && Number.isFinite(rawAsset.size) && rawAsset.size > 0
++    ? rawAsset.size
++    : null;
++  return { version, asset: { url, sha256, size } };
++}
++
++function getExpectedAssetName(
++  platform: NodeJS.Platform = process.platform,
++  arch: string = process.arch,
++): string | null {
++  const osToken = platform === "darwin" ? "darwin" : platform === "win32" ? "windows" : platform === "linux" ? "linux" : null;
++  const archToken = arch === "arm64" ? "arm64" : arch === "x64" ? "amd64" : null;
++  if (!osToken || !archToken) return null;
++  return platform === "win32"
++    ? `magpie-cli-${osToken}-${archToken}.exe`
++    : `magpie-cli-${osToken}-${archToken}`;
++}
 +
 +const PAUSED_STATE_FILENAME = ".dartbin-magpie-paused.json";
 +const EXTENSION_FILENAME = "magpie.ts";
@@ -67286,13 +67926,197 @@ index 00000000..f944ce9a
 +  url: string,
 +  init: RequestInit,
 +  timeoutMs: number,
++  externalSignal?: AbortSignal,
 +): Promise<Response> {
++  if (externalSignal?.aborted) throw createCancelledError();
 +  const controller = new AbortController();
-+  const timer = setTimeout(() => controller.abort(), timeoutMs);
++  let timedOut = false;
++  const timer = setTimeout(() => {
++    timedOut = true;
++    controller.abort();
++  }, timeoutMs);
++  const onExternalAbort = () => controller.abort();
++  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
 +  try {
 +    return await fetchFn(url, { ...init, signal: controller.signal });
++  } catch (err) {
++    if (externalSignal?.aborted) throw createCancelledError();
++    if (timedOut) throw new Error(`请求超时（${Math.round(timeoutMs / 1000)}s）`);
++    throw err;
 +  } finally {
 +    clearTimeout(timer);
++    externalSignal?.removeEventListener("abort", onExternalAbort);
++  }
++}
++
++export async function fetchAndStreamToFile(
++  fetchFn: typeof fetch,
++  url: string,
++  destPath: string,
++  options: {
++    headers?: Record<string, string>;
++    connectTimeoutMs?: number;
++    stallTimeoutMs?: number;
++    maxTotalMs?: number;
++    signal?: AbortSignal;
++    onProgress?: (progress: MagpieDownloadProgress) => void;
++  } = {},
++): Promise<{ size: number; total: number }> {
++  const connectTimeoutMs = options.connectTimeoutMs ?? MAGPIE_DOWNLOAD_CONNECT_TIMEOUT_MS;
++  const stallTimeoutMs = options.stallTimeoutMs ?? MAGPIE_DOWNLOAD_STALL_TIMEOUT_MS;
++  const maxTotalMs = options.maxTotalMs ?? MAGPIE_DOWNLOAD_MAX_TOTAL_MS;
++
++  if (options.signal?.aborted) throw createCancelledError();
++
++  const controller = new AbortController();
++  let abortReason: "cancel" | "connect" | "stall" | "total" | null = null;
++  let resolveAbortSignal: (() => void) | null = null;
++  const abortPromise = new Promise<"aborted">((resolveAbort) => {
++    resolveAbortSignal = () => resolveAbort("aborted");
++  });
++  const abortWith = (reason: "cancel" | "connect" | "stall" | "total") => {
++    if (abortReason) return;
++    abortReason = reason;
++    controller.abort();
++    resolveAbortSignal?.();
++  };
++
++  const onExternalAbort = () => abortWith("cancel");
++  options.signal?.addEventListener("abort", onExternalAbort, { once: true });
++
++  const connectTimer = setTimeout(() => abortWith("connect"), connectTimeoutMs);
++  const totalTimer = setTimeout(() => abortWith("total"), maxTotalMs);
++  let stallTimer: ReturnType<typeof setTimeout> | null = null;
++  const clearAllTimers = () => {
++    clearTimeout(connectTimer);
++    clearTimeout(totalTimer);
++    if (stallTimer) {
++      clearTimeout(stallTimer);
++      stallTimer = null;
++    }
++    options.signal?.removeEventListener("abort", onExternalAbort);
++  };
++  const resetStallTimer = () => {
++    if (stallTimer) clearTimeout(stallTimer);
++    stallTimer = setTimeout(() => abortWith("stall"), stallTimeoutMs);
++  };
++
++  let fileStream: ReturnType<typeof createWriteStream> | null = null;
++  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
++
++  try {
++    const res = await fetchFn(url, {
++      headers: options.headers,
++      signal: controller.signal,
++    });
++    clearTimeout(connectTimer);
++
++    if (!res.ok) {
++      throw new Error(`HTTP ${res.status}`);
++    }
++
++    const clHeader = res.headers.get("content-length");
++    const total = clHeader ? (Number.parseInt(clHeader, 10) || 0) : 0;
++    const startedAt = Date.now();
++    let downloaded = 0;
++    let lastEmitAt = 0;
++    const emitProgress = (force = false) => {
++      if (!options.onProgress) return;
++      const now = Date.now();
++      if (!force && now - lastEmitAt < 250) return;
++      lastEmitAt = now;
++      const elapsedSec = Math.max(0.1, (now - startedAt) / 1000);
++      options.onProgress({
++        downloadedBytes: downloaded,
++        totalBytes: total,
++        bytesPerSec: Math.round(downloaded / elapsedSec),
++      });
++    };
++
++    if (!res.body) {
++      resetStallTimer();
++      const bytes = Buffer.from(await res.arrayBuffer());
++      writeFileSync(destPath, bytes);
++      downloaded = bytes.length;
++      emitProgress(true);
++      return { size: downloaded, total: total || downloaded };
++    }
++
++    fileStream = createWriteStream(destPath);
++    reader = (res.body as ReadableStream<Uint8Array>).getReader();
++    emitProgress(true);
++    resetStallTimer();
++
++    while (true) {
++      if (abortReason) break;
++      const outcome = await Promise.race([
++        reader.read().then((chunk) => ({ kind: "chunk" as const, chunk })),
++        abortPromise.then(() => ({ kind: "aborted" as const })),
++      ]);
++      if (outcome.kind === "aborted" || abortReason) break;
++      const { done, value } = outcome.chunk;
++      if (done) break;
++      if (value && value.byteLength > 0) {
++        resetStallTimer();
++        downloaded += value.byteLength;
++        if (!fileStream.write(value)) {
++          await new Promise<void>((resolveDrain, rejectDrain) => {
++            const onDrain = () => {
++              fileStream?.removeListener("error", onErr);
++              resolveDrain();
++            };
++            const onErr = (e: Error) => {
++              fileStream?.removeListener("drain", onDrain);
++              rejectDrain(e);
++            };
++            fileStream?.once("drain", onDrain);
++            fileStream?.once("error", onErr);
++          });
++        }
++        emitProgress(false);
++      }
++    }
++
++    if (abortReason === "cancel") throw createCancelledError();
++    if (abortReason === "stall") {
++      throw new Error(`下载停滞超时（连续 ${Math.round(stallTimeoutMs / 1000)}s 无新数据）`);
++    }
++    if (abortReason === "total") {
++      throw new Error(`下载总耗时超过上限（${Math.round(maxTotalMs / 1000)}s）`);
++    }
++
++    await new Promise<void>((resolveClose, rejectClose) => {
++      fileStream?.once("error", rejectClose);
++      fileStream?.end(() => resolveClose());
++    });
++    fileStream = null;
++    emitProgress(true);
++    return { size: downloaded, total: total || downloaded };
++  } catch (err) {
++    if (reader) {
++      void reader.cancel().catch(() => {});
++      reader = null;
++    }
++    if (fileStream) {
++      fileStream.destroy();
++      fileStream = null;
++    }
++    if (abortReason === "cancel" || options.signal?.aborted) {
++      throw createCancelledError();
++    }
++    if (abortReason === "connect") {
++      throw new Error(`连接超时（${Math.round(connectTimeoutMs / 1000)}s 未收到响应）`);
++    }
++    if (abortReason === "stall") {
++      throw new Error(`下载停滞超时（连续 ${Math.round(stallTimeoutMs / 1000)}s 无新数据）`);
++    }
++    if (abortReason === "total") {
++      throw new Error(`下载总耗时超过上限（${Math.round(maxTotalMs / 1000)}s）`);
++    }
++    throw err;
++  } finally {
++    clearAllTimers();
++    if (fileStream) fileStream.destroy();
 +  }
 +}
 +
@@ -67404,33 +68228,104 @@ index 00000000..f944ce9a
 +  return stdout;
 +}
 +
-+async function downloadFileViaCurl(url: string, destPath: string, platform: NodeJS.Platform): Promise<void> {
++async function downloadFileViaCurl(
++  url: string,
++  destPath: string,
++  platform: NodeJS.Platform,
++  options: {
++    signal?: AbortSignal;
++    onProgress?: (progress: MagpieDownloadProgress) => void;
++    expectedTotal?: number;
++  } = {},
++): Promise<void> {
++  if (options.signal?.aborted) throw createCancelledError();
 +  const curl = systemCurlBinary(platform);
 +  const proxyArgs = await curlProxyArgs(platform);
-+  await execFileAsync(
-+    curl,
-+    [
-+      "--fail",
-+      "--silent",
-+      "--show-error",
-+      "--location",
-+      ...proxyArgs,
-+      "--retry",
-+      "2",
-+      "--retry-delay",
-+      "2",
-+      "--connect-timeout",
-+      "15",
-+      "--max-time",
-+      "240",
-+      "--user-agent",
-+      MAGPIE_USER_AGENT,
-+      "--output",
-+      destPath,
-+      url,
-+    ],
-+    { timeout: 255_000, encoding: "utf8", windowsHide: true },
-+  );
++  const args = [
++    "--fail",
++    "--silent",
++    "--show-error",
++    "--location",
++    ...proxyArgs,
++    "--connect-timeout",
++    "15",
++    "--speed-limit",
++    "8192",
++    "--speed-time",
++    "25",
++    "--max-time",
++    "240",
++    "--retry",
++    "1",
++    "--retry-delay",
++    "2",
++    "--user-agent",
++    MAGPIE_USER_AGENT,
++    "--output",
++    destPath,
++    url,
++  ];
++
++  await new Promise<void>((resolveCurl, rejectCurl) => {
++    const startedAt = Date.now();
++    const child = spawn(curl, args, {
++      stdio: ["ignore", "ignore", "pipe"],
++      windowsHide: true,
++    });
++    let stderr = "";
++    child.stderr?.on("data", (chunk: Buffer | string) => {
++      if (stderr.length < 4096) stderr += chunk.toString();
++    });
++
++    const pollTimer = setInterval(() => {
++      if (!options.onProgress) return;
++      try {
++        if (existsSync(destPath)) {
++          const downloadedBytes = statSync(destPath).size;
++          const elapsedSec = Math.max(0.1, (Date.now() - startedAt) / 1000);
++          options.onProgress({
++            downloadedBytes,
++            totalBytes: options.expectedTotal ?? 0,
++            bytesPerSec: Math.round(downloadedBytes / elapsedSec),
++          });
++        }
++      } catch {
++        // Ignore transient stat errors while curl writes.
++      }
++    }, 500);
++
++    const onAbort = () => {
++      try {
++        child.kill();
++      } catch {
++        // Ignore kill failures on exited process.
++      }
++    };
++    options.signal?.addEventListener("abort", onAbort, { once: true });
++
++    const cleanup = () => {
++      clearInterval(pollTimer);
++      options.signal?.removeEventListener("abort", onAbort);
++    };
++
++    child.once("error", (err) => {
++      cleanup();
++      rejectCurl(options.signal?.aborted ? createCancelledError() : err);
++    });
++    child.once("close", (code) => {
++      cleanup();
++      if (options.signal?.aborted) {
++        rejectCurl(createCancelledError());
++        return;
++      }
++      if (code === 0) {
++        resolveCurl();
++      } else {
++        const detail = stderr.trim();
++        rejectCurl(new Error(detail || `curl exit ${code}`));
++      }
++    });
++  });
 +}
 +
 +async function clearMacQuarantineAttribute(filePath: string, platform: NodeJS.Platform): Promise<void> {
@@ -67576,15 +68471,46 @@ index 00000000..f944ce9a
 +  };
 +}
 +
++async function fetchOfficialMirrorManifest(
++  fetchFn: typeof fetch,
++  assetName: string | null,
++  options: { signal?: AbortSignal; env?: NodeJS.ProcessEnv } = {},
++): Promise<{ version: string | null; asset: MagpieMirrorAsset | null } | null> {
++  const env = options.env ?? process.env;
++  const manifestUrl = env.DARTBIN_MAGPIE_MIRROR_URL?.trim() || DEFAULT_MAGPIE_MIRROR_MANIFEST_URL;
++  if (!/^https?:\/\//i.test(manifestUrl) || /^(?:none|off)$/i.test(manifestUrl)) {
++    return null;
++  }
++  try {
++    const res = await fetchWithTimeout(
++      fetchFn,
++      manifestUrl,
++      { headers: { Accept: "application/json", "User-Agent": MAGPIE_USER_AGENT }, cache: "no-store" },
++      6_000,
++      options.signal,
++    );
++    if (!res.ok) return null;
++    const json: unknown = await res.json();
++    const parsed = parseOfficialMirrorManifest(json, assetName);
++    if (!parsed.asset) return null;
++    return parsed;
++  } catch (err) {
++    if (isCancelError(err)) throw err;
++    return null;
++  }
++}
++
 +export async function checkMagpieLatestRelease(options: {
 +  installedVersion: string | null;
 +  platform?: NodeJS.Platform;
 +  arch?: string;
 +  fetchImpl?: typeof fetch;
++  signal?: AbortSignal;
 +} = { installedVersion: null }): Promise<MagpieReleaseCheck> {
 +  const fetchFn = options.fetchImpl ?? fetch;
 +  const allowCurlFallback = options.fetchImpl === undefined;
 +  const platform = options.platform ?? process.platform;
++  const arch = options.arch ?? process.arch;
 +  try {
 +    const githubToken =
 +      typeof process !== "undefined"
@@ -67610,14 +68536,18 @@ index 00000000..f944ce9a
 +          cache: "no-store",
 +        },
 +        8_000,
++        options.signal,
 +      );
 +      if (res.ok) {
 +        data = (await res.json()) as Record<string, unknown>;
 +      } else {
 +        apiError = new Error(`GitHub Releases HTTP ${res.status}`);
++        logMagpie(`release API returned HTTP ${res.status}, falling back to github.com web`);
 +      }
 +    } catch (err) {
++      if (isCancelError(err)) throw err;
 +      apiError = err instanceof Error ? err : new Error(errorMessage(err));
++      logMagpie(`release API failed (${apiError.message}), falling back to github.com web`);
 +    }
 +
 +    if (!data) {
@@ -67627,6 +68557,28 @@ index 00000000..f944ce9a
 +          platform,
 +        });
 +      } catch (fallbackErr) {
++        if (isCancelError(fallbackErr)) throw fallbackErr;
++        logMagpie(`github.com web fallback failed (${errorMessage(fallbackErr)}), checking official mirror manifest`);
++        const expectedAsset = getExpectedAssetName(platform, arch);
++        const mirror = await fetchOfficialMirrorManifest(fetchFn, expectedAsset, { signal: options.signal });
++        if (mirror?.asset && expectedAsset) {
++          const updateAvailable = Boolean(
++            options.installedVersion &&
++              mirror.version &&
++              compareMagpieVersions(mirror.version, options.installedVersion) > 0,
++          );
++          logMagpie(`using official mirror manifest v${mirror.version ?? "unknown"} (${expectedAsset})`);
++          return {
++            installedVersion: options.installedVersion,
++            latestVersion: mirror.version,
++            updateAvailable,
++            releaseUrl: MAGPIE_RELEASES_WEB_URL,
++            assetName: expectedAsset,
++            assetUrl: mirror.asset.url,
++            assetSha256: mirror.asset.sha256,
++            publishedAt: null,
++          };
++        }
 +        if (apiError) {
 +          throw new Error(`${apiError.message}; fallback failed: ${errorMessage(fallbackErr)}`);
 +        }
@@ -67643,7 +68595,7 @@ index 00000000..f944ce9a
 +      (typeof data.html_url === "string" && data.html_url) ||
 +      "https://github.com/yetone/magpie-releases/releases/latest";
 +    const publishedAt = typeof data.published_at === "string" ? data.published_at : null;
-+    const { assetName, assetUrl, assetSha256 } = pickMagpieReleaseAsset(data, platform, options.arch);
++    const { assetName, assetUrl, assetSha256 } = pickMagpieReleaseAsset(data, platform, arch);
 +
 +    const updateAvailable = Boolean(
 +      options.installedVersion &&
@@ -67662,6 +68614,7 @@ index 00000000..f944ce9a
 +      publishedAt,
 +    };
 +  } catch (err) {
++    if (isCancelError(err)) throw err;
 +    return {
 +      installedVersion: options.installedVersion,
 +      latestVersion: null,
@@ -67688,24 +68641,104 @@ index 00000000..f944ce9a
 +  return join(home, ".local", "bin", "magpie");
 +}
 +
++export function hasExpectedBinaryMagic(
++  header: Uint8Array,
++  platform: NodeJS.Platform = process.platform,
++): boolean {
++  if (header.length < 4) return false;
++  if (platform === "win32") {
++    return header[0] === 0x4d && header[1] === 0x5a; // MZ
++  }
++  if (platform === "darwin") {
++    const m =
++      (
++        (header[0] << 24) |
++        (header[1] << 16) |
++        (header[2] << 8) |
++        header[3]
++      ) >>> 0;
++    return (
++      m === 0xfeedfacf ||
++      m === 0xcffaedfe ||
++      m === 0xfeedface ||
++      m === 0xcefaedfe ||
++      m === 0xcafebabe ||
++      m === 0xbebafeca
++    );
++  }
++  if (platform === "linux") {
++    return header[0] === 0x7f && header[1] === 0x45 && header[2] === 0x4c && header[3] === 0x46; // \x7fELF
++  }
++  return true;
++}
++
++export function validateLocalMagpieBinary(
++  filePath: string,
++  platform: NodeJS.Platform = process.platform,
++): { size: number } {
++  const trimmed = filePath.trim();
++  if (!trimmed) {
++    throw new Error("请先选择本地 Magpie 可执行文件。");
++  }
++  if (!existsSync(trimmed)) {
++    throw new Error(`找不到指定的本地文件：${trimmed}`);
++  }
++  const st = statSync(trimmed);
++  if (!st.isFile()) {
++    throw new Error("所选路径不是有效文件。");
++  }
++  if (st.size < MAGPIE_MIN_BINARY_BYTES) {
++    throw new Error(`文件体积过小（${st.size} B），可能下载不完整或不是 Magpie 可执行文件。`);
++  }
++  if (st.size > MAGPIE_MAX_BINARY_BYTES) {
++    throw new Error("文件体积超出合理范围（> 500 MB），已中止导入。");
++  }
++  const header = Buffer.alloc(4);
++  const fd = openSync(trimmed, "r");
++  try {
++    readSync(fd, header, 0, 4, 0);
++  } finally {
++    closeSync(fd);
++  }
++  if (!hasExpectedBinaryMagic(header, platform)) {
++    const expect = platform === "win32" ? "Windows PE (.exe)" : platform === "darwin" ? "macOS Mach-O" : "Linux ELF";
++    throw new Error(`文件格式与当前系统不匹配（预期 ${expect}，请确认是否选错平台或下载了错误页面）。`);
++  }
++  return { size: st.size };
++}
++
 +export async function downloadOfficialMagpieBinary(options: {
 +  targetPath?: string;
 +  platform?: NodeJS.Platform;
 +  arch?: string;
 +  fetchImpl?: typeof fetch;
-+} = {}): Promise<{ binaryPath: string; version: string | null }> {
++  signal?: AbortSignal;
++  stallTimeoutMs?: number;
++  connectTimeoutMs?: number;
++  maxTotalMs?: number;
++  mirrorPrefixes?: readonly string[];
++  onStage?: (stage: MagpieTaskStage, message: string, sourceLabel?: string | null) => void;
++  onProgress?: (progress: MagpieDownloadProgress) => void;
++} = {}): Promise<{ binaryPath: string; version: string | null; sourceLabel: string }> {
 +  const fetchFn = options.fetchImpl ?? fetch;
 +  const allowCurlFallback = options.fetchImpl === undefined;
 +  const platform = options.platform ?? process.platform;
++  const arch = options.arch ?? process.arch;
++
++  options.onStage?.("checking", "正在查询 Magpie 最新官方版本…", null);
++  logMagpie(`checking latest release (${platform}/${arch})`);
++
 +  const release = await checkMagpieLatestRelease({
 +    installedVersion: null,
 +    platform,
-+    arch: options.arch,
++    arch,
 +    // Keep `undefined` when no custom fetchImpl was supplied so curl fallback stays enabled.
 +    fetchImpl: options.fetchImpl,
++    signal: options.signal,
 +  });
 +  if (release.error) {
-+    throw new Error(`无法获取官方发布版本信息：${release.error}`);
++    logMagpie(`release check failed: ${release.error}`);
++    throw new Error(`无法获取官方发布版本信息：${release.error}。可点击「打开官方下载页」手动下载后使用「导入本地安装包」。`);
 +  }
 +  if (!release.assetUrl) {
 +    throw new Error("未在 yetone/magpie-releases 中找到匹配当前系统架构的官方安装包。");
@@ -67731,71 +68764,128 @@ index 00000000..f944ce9a
 +    }
 +  };
 +
-+  try {
-+    let downloaded = false;
-+    let lastDownloadErr: unknown = null;
++  interface DownloadCandidate {
++    label: string;
++    url: string;
++    via: "fetch" | "curl";
++    expectedSha256: string | null;
++    expectedSize: number | null;
++  }
 +
-+    for (let attempt = 1; attempt <= 2; attempt += 1) {
++  const candidates: DownloadCandidate[] = [
++    {
++      label: "GitHub 直连",
++      url: release.assetUrl,
++      via: "fetch",
++      expectedSha256: release.assetSha256,
++      expectedSize: null,
++    },
++  ];
++  if (allowCurlFallback) {
++    candidates.push({
++      label: "GitHub 直连（curl）",
++      url: release.assetUrl,
++      via: "curl",
++      expectedSha256: release.assetSha256,
++      expectedSize: null,
++    });
++  }
++
++  // Only consult official DartBin mirror manifest during fallback if real fetch is active
++  // (or when caller did not supply a mock fetchImpl).
++  if (allowCurlFallback) {
++    const officialMirror = await fetchOfficialMirrorManifest(
++      fetchFn,
++      release.assetName ?? getExpectedAssetName(platform, arch),
++      { signal: options.signal },
++    );
++    if (officialMirror?.asset && officialMirror.asset.url !== release.assetUrl) {
++      candidates.push({
++        label: "DartBin 官方镜像",
++        url: officialMirror.asset.url,
++        via: "fetch",
++        expectedSha256: release.assetSha256 ?? officialMirror.asset.sha256,
++        expectedSize: officialMirror.asset.size,
++      });
++    }
++  }
++
++  const mirrorPrefixes = options.mirrorPrefixes ?? resolveMagpieGithubMirrors();
++  for (const mirror of buildMirrorCandidateUrls(release.assetUrl, release.assetSha256, mirrorPrefixes)) {
++    candidates.push({
++      label: mirror.label,
++      url: mirror.url,
++      via: "fetch",
++      expectedSha256: release.assetSha256,
++      expectedSize: null,
++    });
++  }
++
++  let succeededLabel: string | null = null;
++  const attemptErrors: string[] = [];
++
++  try {
++    for (const candidate of candidates) {
++      if (options.signal?.aborted) throw createCancelledError();
++      removeTmp();
++      options.onStage?.("downloading", `正在通过 ${candidate.label} 下载 Magpie…`, candidate.label);
++      options.onProgress?.({ downloadedBytes: 0, totalBytes: candidate.expectedSize ?? 0, bytesPerSec: 0 });
++      logMagpie(`downloading v${release.latestVersion ?? "unknown"} via ${candidate.label} (${candidate.url})`);
++
 +      try {
-+        const res = await fetchWithTimeout(
-+          fetchFn,
-+          release.assetUrl,
-+          { headers: { "User-Agent": MAGPIE_USER_AGENT } },
-+          180_000,
-+        );
-+        if (!res.ok) {
-+          throw new Error(`下载 Magpie 官方二进制失败（HTTP ${res.status}）`);
-+        }
-+        if (res.body) {
-+          await pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), createWriteStream(tmpPath));
++        if (candidate.via === "curl") {
++          await downloadFileViaCurl(candidate.url, tmpPath, platform, {
++            signal: options.signal,
++            onProgress: options.onProgress,
++            expectedTotal: candidate.expectedSize ?? 0,
++          });
 +        } else {
-+          const bytes = Buffer.from(await res.arrayBuffer());
-+          writeFileSync(tmpPath, bytes);
++          await fetchAndStreamToFile(fetchFn, candidate.url, tmpPath, {
++            headers: { "User-Agent": MAGPIE_USER_AGENT },
++            connectTimeoutMs: options.connectTimeoutMs,
++            stallTimeoutMs: options.stallTimeoutMs,
++            maxTotalMs: options.maxTotalMs,
++            signal: options.signal,
++            onProgress: options.onProgress,
++          });
 +        }
-+        downloaded = true;
++
++        const fileSize = statSync(tmpPath).size;
++        if (fileSize < MAGPIE_MIN_BINARY_BYTES) {
++          throw new Error(`下载体积异常（${fileSize} B）`);
++        }
++        if (candidate.expectedSha256) {
++          options.onStage?.("verifying", `正在校验 SHA-256（${candidate.label}）…`, candidate.label);
++          const digest = await computeFileSha256(tmpPath);
++          if (digest !== candidate.expectedSha256.toLowerCase()) {
++            const expectedShort = sliceText(candidate.expectedSha256, 0, 12);
++            const actualShort = sliceText(digest, 0, 12);
++            throw new Error(`SHA-256 校验未通过（期望 ${expectedShort}…，实际 ${actualShort}…）`);
++          }
++        }
++        succeededLabel = candidate.label;
++        logMagpie(`download verified via ${candidate.label} (${fileSize} B)`);
 +        break;
 +      } catch (err) {
 +        removeTmp();
-+        lastDownloadErr = err;
++        if (isCancelError(err)) throw err;
 +        const code = (err as NodeJS.ErrnoException | null)?.code;
 +        if (code === "EACCES" || code === "EPERM") {
 +          throw new Error(`无权写入安装目录（${dirname(targetPath)}）：${errorMessage(err)}`);
 +        }
-+        if (attempt < 2) {
-+          await new Promise((resolveDelay) => setTimeout(resolveDelay, 1200));
-+        }
++        const msg = errorMessage(err);
++        attemptErrors.push(`${candidate.label}: ${msg}`);
++        logMagpie(`candidate ${candidate.label} failed: ${msg}`);
 +      }
 +    }
 +
-+    if (!downloaded && allowCurlFallback) {
-+      try {
-+        await downloadFileViaCurl(release.assetUrl, tmpPath, platform);
-+        downloaded = true;
-+      } catch (curlErr) {
-+        removeTmp();
-+        throw new Error(
-+          `下载 Magpie 官方二进制失败：${errorMessage(lastDownloadErr)}；系统 curl 回退也失败：${errorMessage(curlErr)}`,
-+        );
-+      }
++    if (!succeededLabel) {
++      throw new Error(
++        `所有下载通道均失败（${attemptErrors.join("；")}）。若无代理或直连较慢，可点击「打开官方下载页」用浏览器下载后点击「导入本地安装包」。`,
++      );
 +    }
 +
-+    if (!downloaded) {
-+      throw lastDownloadErr ?? new Error("下载 Magpie 官方二进制失败");
-+    }
-+
-+    const fileSize = statSync(tmpPath).size;
-+    if (fileSize < 1024 * 100) {
-+      throw new Error("下载的二进制文件体积异常，已中止安装。");
-+    }
-+    if (release.assetSha256) {
-+      const digest = await computeFileSha256(tmpPath);
-+      if (digest !== release.assetSha256.toLowerCase()) {
-+        const expectedShort = sliceText(release.assetSha256, 0, 12);
-+        const actualShort = sliceText(digest, 0, 12);
-+        throw new Error(`SHA-256 签名校验未通过（期望 ${expectedShort}…，实际 ${actualShort}…）`);
-+      }
-+    }
-+
++    options.onStage?.("installing", "正在安装 Magpie 可执行文件…", succeededLabel);
 +    if (platform !== "win32") {
 +      chmodSync(tmpPath, 0o755);
 +    }
@@ -67803,6 +68893,7 @@ index 00000000..f944ce9a
 +    await clearMacQuarantineAttribute(targetPath, platform);
 +  } catch (err) {
 +    removeTmp();
++    if (isCancelError(err)) throw err;
 +    const code = (err as NodeJS.ErrnoException | null)?.code;
 +    if (code === "EACCES" || code === "EPERM") {
 +      throw new Error(`无权写入目标路径（${targetPath}）：${errorMessage(err)}`);
@@ -67811,7 +68902,81 @@ index 00000000..f944ce9a
 +  }
 +
 +  const version = (await readMagpieBinaryVersion(targetPath)) ?? release.latestVersion;
-+  return { binaryPath: targetPath, version };
++  return { binaryPath: targetPath, version, sourceLabel: succeededLabel };
++}
++
++export async function importLocalMagpieBinary(options: {
++  sourcePath: string;
++  expectedSha256?: string;
++  targetPath?: string;
++  agentDir?: string;
++  cwd?: string;
++  platform?: NodeJS.Platform;
++  fetchImpl?: typeof fetch;
++} = { sourcePath: "" }): Promise<{ message: string; status: MagpiePluginStatus; sha256: string }> {
++  const platform = options.platform ?? process.platform;
++  const agentDir = options.agentDir ?? getAgentDir();
++  const sourcePath = options.sourcePath.trim();
++
++  logMagpie(`importing local binary from ${sourcePath}`);
++  const { size } = validateLocalMagpieBinary(sourcePath, platform);
++  const sha256 = await computeFileSha256(sourcePath);
++
++  if (options.expectedSha256 && options.expectedSha256.trim()) {
++    const expected = options.expectedSha256.trim().toLowerCase();
++    if (!isValidSha256Hex(expected)) {
++      throw new Error("提供的 SHA-256 格式不正确（应为 64 位十六进制字符串）。");
++    }
++    if (sha256 !== expected) {
++      throw new Error(`本地文件 SHA-256 校验未通过（期望 ${sliceText(expected, 0, 12)}…，实际 ${sliceText(sha256, 0, 12)}…）。`);
++    }
++  }
++
++  const cleaned = await cleanMagpieConflicts({ cwd: options.cwd, agentDir });
++  const targetPath = options.targetPath ?? defaultManagedBinaryInstallPath(platform);
++  try {
++    mkdirSync(dirname(targetPath), { recursive: true });
++  } catch (err) {
++    const code = (err as NodeJS.ErrnoException | null)?.code;
++    if (code === "EACCES" || code === "EPERM") {
++      throw new Error(`无权创建或写入安装目录（${dirname(targetPath)}）：${errorMessage(err)}`);
++    }
++    throw err;
++  }
++
++  const tmpPath = `${targetPath}.import-${process.pid}-${Date.now()}`;
++  try {
++    copyFileSync(sourcePath, tmpPath);
++    if (platform !== "win32") {
++      chmodSync(tmpPath, 0o755);
++    }
++    await replaceBinaryAtomically(tmpPath, targetPath, { platform });
++    await clearMacQuarantineAttribute(targetPath, platform);
++  } catch (err) {
++    try {
++      if (existsSync(tmpPath)) unlinkSync(tmpPath);
++    } catch {
++      // Best-effort cleanup.
++    }
++    const code = (err as NodeJS.ErrnoException | null)?.code;
++    if (code === "EACCES" || code === "EPERM") {
++      throw new Error(`无权写入目标路径（${targetPath}）：${errorMessage(err)}`);
++    }
++    throw err;
++  }
++
++  logMagpie(`local binary installed to ${targetPath} (${size} B, sha256=${sha256.slice(0, 12)})`);
++  await setMagpiePluginEnabled(true, { agentDir, cwd: options.cwd, fetchImpl: options.fetchImpl });
++  const current = await inspectMagpieStatus({ agentDir, fetchImpl: options.fetchImpl });
++  if (!current.gatewayOnline) {
++    await startMagpieGateway({ agentDir, fetchImpl: options.fetchImpl });
++  } else {
++    await syncMagpieGatewayModelsToStore({ agentDir, fetchImpl: options.fetchImpl });
++  }
++  const finalStatus = await inspectMagpieStatus({ agentDir, fetchImpl: options.fetchImpl });
++  const conflictSuffix = cleaned.cleanedCount > 0 ? `（已自动清理 ${cleaned.cleanedCount} 项冲突/失效插件配置）` : "";
++  const message = `已导入本地 Magpie${finalStatus.installedVersion ? ` v${finalStatus.installedVersion}` : ""} 并接入 DartBin Pi${conflictSuffix}`;
++  return { message, status: finalStatus, sha256 };
 +}
 +
 +export async function syncMagpieGatewayModelsToStore(options: {
@@ -68051,18 +69216,29 @@ index 00000000..f944ce9a
 +  agentDir?: string;
 +  cwd?: string;
 +  fetchImpl?: typeof fetch;
++  signal?: AbortSignal;
++  onStage?: (stage: MagpieTaskStage, message: string, sourceLabel?: string | null) => void;
++  onProgress?: (progress: MagpieDownloadProgress) => void;
 +} = {}): Promise<{ message: string; status: MagpiePluginStatus }> {
 +  const agentDir = options.agentDir ?? getAgentDir();
 +  const cleaned = await cleanMagpieConflicts({ cwd: options.cwd, agentDir });
 +
 +  let bin = findMagpieBinary();
 +  let newlyDownloadedVersion: string | null = null;
++  let sourceLabel: string | null = null;
 +  if (!bin) {
-+    const downloaded = await downloadOfficialMagpieBinary({ fetchImpl: options.fetchImpl });
++    const downloaded = await downloadOfficialMagpieBinary({
++      fetchImpl: options.fetchImpl,
++      signal: options.signal,
++      onStage: options.onStage,
++      onProgress: options.onProgress,
++    });
 +    bin = downloaded.binaryPath;
 +    newlyDownloadedVersion = downloaded.version;
++    sourceLabel = downloaded.sourceLabel;
 +  }
 +
++  options.onStage?.("starting-gateway", "正在接入 DartBin Pi 并启动本地网关…", sourceLabel);
 +  await setMagpiePluginEnabled(true, { agentDir, cwd: options.cwd, fetchImpl: options.fetchImpl });
 +  const current = await inspectMagpieStatus({ agentDir, fetchImpl: options.fetchImpl });
 +  if (!current.gatewayOnline && bin) {
@@ -68073,10 +69249,12 @@ index 00000000..f944ce9a
 +
 +  const finalStatus = await inspectMagpieStatus({ agentDir, fetchImpl: options.fetchImpl });
 +  const conflictSuffix = cleaned.cleanedCount > 0 ? `（已自动清理 ${cleaned.cleanedCount} 项冲突/失效插件配置）` : "";
++  const sourceSuffix = sourceLabel ? `（来源：${sourceLabel}）` : "";
 +  const message = newlyDownloadedVersion
-+    ? `已安装官方 Magpie v${newlyDownloadedVersion} 并接入 DartBin Pi${conflictSuffix}`
++    ? `已安装官方 Magpie v${newlyDownloadedVersion} 并接入 DartBin Pi${sourceSuffix}${conflictSuffix}`
 +    : `已纳管本机官方 Magpie${finalStatus.installedVersion ? ` v${finalStatus.installedVersion}` : ""}${conflictSuffix}`;
 +
++  logMagpie(message);
 +  return { message, status: finalStatus };
 +}
 +
@@ -68177,6 +69355,9 @@ index 00000000..f944ce9a
 +  agentDir?: string;
 +  cwd?: string;
 +  fetchImpl?: typeof fetch;
++  signal?: AbortSignal;
++  onStage?: (stage: MagpieTaskStage, message: string, sourceLabel?: string | null) => void;
++  onProgress?: (progress: MagpieDownloadProgress) => void;
 +} = {}): Promise<{ message: string; status: MagpiePluginStatus }> {
 +  const agentDir = options.agentDir ?? getAgentDir();
 +  await cleanMagpieConflicts({ cwd: options.cwd, agentDir });
@@ -68189,8 +69370,10 @@ index 00000000..f944ce9a
 +  const wasGatewayOnline = before.gatewayOnline;
 +
 +  if (before.installMethod === "homebrew") {
++    options.onStage?.("installing", "正在通过 Homebrew 升级 Magpie…", "Homebrew");
 +    await execFileAsync("brew", ["upgrade", "magpie"], { timeout: 180_000, encoding: "utf8" });
 +  } else if (before.installMethod === "scoop") {
++    options.onStage?.("installing", "正在通过 Scoop 升级 Magpie…", "Scoop");
 +    await execFileAsync("scoop", ["update", "magpie"], {
 +      timeout: 180_000,
 +      encoding: "utf8",
@@ -68200,18 +69383,23 @@ index 00000000..f944ce9a
 +  } else if (before.installMethod === "nix") {
 +    throw new Error("当前 Magpie 由 Nix 管理，请在终端执行 `nix profile upgrade --all` 进行升级。");
 +  } else {
++    options.onStage?.("downloading", "正在尝试使用 Magpie 内置命令升级…", "内置升级");
 +    try {
 +      await execFileAsync(before.binaryPath, ["update"], {
-+        timeout: 150_000,
++        timeout: 120_000,
 +        encoding: "utf8",
 +        windowsHide: true,
 +      });
 +    } catch (cliErr) {
 +      // Fallback to verified SHA-256 direct binary replacement for script-managed binaries.
 +      if (before.installMethod === "script") {
++        logMagpie(`built-in magpie update failed (${errorMessage(cliErr)}), falling back to verified download`);
 +        await downloadOfficialMagpieBinary({
 +          targetPath: before.binaryPath,
 +          fetchImpl: options.fetchImpl,
++          signal: options.signal,
++          onStage: options.onStage,
++          onProgress: options.onProgress,
 +        });
 +      } else {
 +        throw cliErr;
@@ -68219,6 +69407,7 @@ index 00000000..f944ce9a
 +    }
 +  }
 +
++  options.onStage?.("starting-gateway", "正在刷新本地网关与模型目录…", null);
 +  let after = await inspectMagpieStatus({ agentDir, fetchImpl: options.fetchImpl });
 +  if (wasGatewayOnline && !after.gatewayOnline) {
 +    await startMagpieGateway({ agentDir, fetchImpl: options.fetchImpl });
@@ -68235,7 +69424,174 @@ index 00000000..f944ce9a
 +      ? `Magpie 已从 v${fromVer} 升级至 v${toVer}，模型目录已同步刷新`
 +      : `Magpie 已是最新版本（v${toVer}）`;
 +
++  logMagpie(message);
 +  return { message, status: after };
++}
++
++interface MagpieTaskStore {
++  snapshot: MagpieTaskSnapshot;
++  controller: AbortController | null;
++}
++
++const MAGPIE_TASK_STORE_KEY = "__dartbinMagpieTaskStore";
++
++function createIdleTaskSnapshot(): MagpieTaskSnapshot {
++  return {
++    id: null,
++    action: null,
++    stage: "idle",
++    running: false,
++    message: null,
++    error: null,
++    sourceLabel: null,
++    downloadedBytes: 0,
++    totalBytes: 0,
++    bytesPerSec: 0,
++    version: null,
++    startedAt: null,
++    updatedAt: Date.now(),
++    finishedAt: null,
++  };
++}
++
++function getMagpieTaskStore(): MagpieTaskStore {
++  const g = globalThis as Record<string, unknown>;
++  const existing = g[MAGPIE_TASK_STORE_KEY] as MagpieTaskStore | undefined;
++  if (existing?.snapshot) return existing;
++  const created: MagpieTaskStore = {
++    snapshot: createIdleTaskSnapshot(),
++    controller: null,
++  };
++  g[MAGPIE_TASK_STORE_KEY] = created;
++  return created;
++}
++
++export function getMagpieTaskSnapshot(): MagpieTaskSnapshot {
++  return { ...getMagpieTaskStore().snapshot };
++}
++
++export function cancelMagpieBackgroundTask(): MagpieTaskSnapshot {
++  const store = getMagpieTaskStore();
++  if (store.snapshot.running && store.controller) {
++    logMagpie(`cancelling task ${store.snapshot.id ?? ""}`);
++    store.controller.abort();
++    store.controller = null;
++    store.snapshot = {
++      ...store.snapshot,
++      stage: "cancelled",
++      running: false,
++      message: "已取消安装任务",
++      bytesPerSec: 0,
++      updatedAt: Date.now(),
++      finishedAt: Date.now(),
++    };
++  }
++  return { ...store.snapshot };
++}
++
++export function startMagpieBackgroundTask(
++  action: "install" | "upgrade",
++  options: {
++    cwd?: string;
++    agentDir?: string;
++    fetchImpl?: typeof fetch;
++  } = {},
++): MagpieTaskSnapshot {
++  const store = getMagpieTaskStore();
++  if (store.snapshot.running) {
++    return { ...store.snapshot };
++  }
++
++  const now = Date.now();
++  const id = `magpie-${now}-${Math.random().toString(36).slice(2, 8)}`;
++  const controller = new AbortController();
++  store.controller = controller;
++  store.snapshot = {
++    id,
++    action,
++    stage: "checking",
++    running: true,
++    message: action === "install" ? "正在准备安装 Magpie…" : "正在准备升级 Magpie…",
++    error: null,
++    sourceLabel: null,
++    downloadedBytes: 0,
++    totalBytes: 0,
++    bytesPerSec: 0,
++    version: null,
++    startedAt: now,
++    updatedAt: now,
++    finishedAt: null,
++  };
++
++  const patch = (next: Partial<MagpieTaskSnapshot>) => {
++    if (store.snapshot.id !== id) return;
++    store.snapshot = { ...store.snapshot, ...next, updatedAt: Date.now() };
++  };
++
++  const run = action === "install" ? installOrAdoptMagpieEngine : upgradeMagpieEngine;
++  void run({
++    cwd: options.cwd,
++    agentDir: options.agentDir,
++    fetchImpl: options.fetchImpl,
++    signal: controller.signal,
++    onStage: (stage, message, sourceLabel) => {
++      patch({
++        stage,
++        message,
++        ...(sourceLabel !== undefined ? { sourceLabel } : {}),
++        ...(stage === "checking" || stage === "verifying" || stage === "installing" || stage === "starting-gateway"
++          ? { bytesPerSec: 0 }
++          : {}),
++      });
++    },
++    onProgress: (progress) => {
++      patch({
++        downloadedBytes: progress.downloadedBytes,
++        totalBytes: progress.totalBytes,
++        bytesPerSec: progress.bytesPerSec,
++      });
++    },
++  })
++    .then((result) => {
++      if (store.snapshot.id !== id) return;
++      store.controller = null;
++      patch({
++        stage: "completed",
++        running: false,
++        message: result.message,
++        error: null,
++        version: result.status.installedVersion,
++        bytesPerSec: 0,
++        finishedAt: Date.now(),
++      });
++    })
++    .catch((err) => {
++      if (store.snapshot.id !== id) return;
++      store.controller = null;
++      if (isCancelError(err) || controller.signal.aborted) {
++        patch({
++          stage: "cancelled",
++          running: false,
++          message: "已取消安装任务",
++          error: null,
++          bytesPerSec: 0,
++          finishedAt: Date.now(),
++        });
++        return;
++      }
++      const msg = errorMessage(err);
++      logMagpie(`task ${id} failed: ${msg}`);
++      patch({
++        stage: "failed",
++        running: false,
++        message: null,
++        error: msg,
++        bytesPerSec: 0,
++        finishedAt: Date.now(),
++      });
++    });
++
++  return { ...store.snapshot };
 +}
 diff --git a/lib/dartbin/phase2-productivity.test.mjs b/lib/dartbin/phase2-productivity.test.mjs
 new file mode 100644

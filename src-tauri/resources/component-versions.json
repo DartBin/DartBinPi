@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "appVersion": "0.1.3",
+  "appVersion": "0.1.4",
   "components": [
     {
       "id": "pi-agent-desktop",
       "repository": "DartBin/DartBinPi",
-      "version": "0.1.3"
+      "version": "0.1.4"
     },
     {
       "id": "pi",
