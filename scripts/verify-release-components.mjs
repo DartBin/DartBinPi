@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   compareVersions,
+  computeOverlayHash,
   createComponentManifest,
   isReleasePinValid,
   readLocalComponentVersions,
@@ -29,7 +30,11 @@ if (
 // pi-agent-desktop is our own line: its version is chosen locally (see
 // scripts/bump-pi-agent-desktop-version.mjs), never compared to a remote.
 
-const expectedManifest = createComponentManifest(local);
+const expectedManifest = createComponentManifest(
+  local,
+  undefined,
+  { overlayHash: computeOverlayHash(rootDir) },
+);
 const actualManifest = JSON.parse(await readFile(
   join(rootDir, "src-tauri", "resources", "component-versions.json"),
   "utf8",

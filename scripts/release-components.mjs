@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const rootDir = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -185,8 +187,56 @@ export async function readRemoteComponentVersions() {
   return { pi, "pi-web": piWeb };
 }
 
-export function createComponentManifest(versions, repositories = componentRepositories) {
-  return {
+export function isIgnoredOsMetadataFile(name) {
+  return name === ".DS_Store" || name.startsWith("._") || name === "Thumbs.db" || name === "desktop.ini";
+}
+
+function compareCodeUnits(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function computeOverlayHash(baseDir = rootDir) {
+  const hash = createHash("sha256");
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => compareCodeUnits(a.name, b.name))) {
+      if (isIgnoredOsMetadataFile(entry.name)) continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) {
+        hash.update(relative(baseDir, full).replace(/\\/g, "/"));
+        hash.update("\0");
+        hash.update(readFileSync(full));
+        hash.update("\0");
+      }
+    }
+  };
+  walk(join(baseDir, "layer"));
+  return hash.digest("hex").slice(0, 16);
+}
+
+/**
+ * Default server-bundle download order mirrors `src-tauri/src/pi_runtime.rs`:
+ * serve `dartbin.online` first (fast direct access in China) and fall back to
+ * GitHub Releases plus any extra configured mirrors, deduplicated.
+ */
+export function buildRuntimeDownloadTargets({ abi = 1, archiveName, primaryUrl, mirrorUrls = [] }) {
+  const defaultPrimary = `https://dartbin.online/dartbin-pi/runtime/v${abi}/${archiveName}`;
+  const defaultGithub = `https://github.com/DartBin/DartBinPi/releases/download/pi-runtime-v${abi}/${archiveName}`;
+  const url = (primaryUrl ?? "").trim() || defaultPrimary;
+  const candidates = [...mirrorUrls, defaultPrimary, defaultGithub];
+  const seen = new Set([url]);
+  const mirrors = [];
+  for (const candidate of candidates) {
+    const trimmed = String(candidate).trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    mirrors.push(trimmed);
+  }
+  return { url, mirrors };
+}
+
+export function createComponentManifest(versions, repositories = componentRepositories, options = {}) {
+  const manifest = {
     schemaVersion: 1,
     appVersion: versions["pi-agent-desktop"],
     components: ["pi-agent-desktop", "pi", "pi-web"].map((id) => ({
@@ -195,4 +245,8 @@ export function createComponentManifest(versions, repositories = componentReposi
       version: versions[id],
     })),
   };
+  if (typeof options.overlayHash === "string" && options.overlayHash.trim()) {
+    manifest.overlayHash = options.overlayHash.trim().toLowerCase();
+  }
+  return manifest;
 }

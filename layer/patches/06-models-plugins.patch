@@ -1,0 +1,944 @@
+diff --git a/app/api/models/refresh/route.ts b/app/api/models/refresh/route.ts
+index 1ee5f352..f391b58a 100644
+--- a/app/api/models/refresh/route.ts
++++ b/app/api/models/refresh/route.ts
+@@ -1,22 +1,29 @@
+-import { shareModelCatalogRefresh } from "@/lib/model-catalog-refresh";
++import {
++  getProviderModelsRefreshStatus,
++  runProviderModelsRefresh,
++} from "@/lib/dartbin/provider-model-refresh";
+ 
+ export const dynamic = "force-dynamic";
+ 
+ /**
+- * POST /api/models/refresh — fetch the remote provider catalogs now.
+- *
+- * Body: `{ provider?: string }`. Without one every refreshable provider is
+- * passed over, which is what the panel-wide button sends.
++ * GET /api/models/refresh — read startup / in-flight model refresh status so
++ * a newly opened window can re-read `/api/models` once the startup pass settles.
++ */
++export async function GET() {
++  return Response.json(getProviderModelsRefreshStatus());
++}
++
++/**
++ * POST /api/models/refresh — fetch remote provider catalogs and custom
++ * `models.json` provider `/models` endpoints now.
+  *
+- * The response says only whether the pass completed and whether anything
+- * moved. The refreshed catalog itself reaches the browser through the
+- * `/api/models` and `/api/models/enabled` reloads the caller does next, so
+- * there is no second shape of the model list to keep in agreement.
++ * Body: `{ provider?: string }`. Without one every refreshable built-in and
++ * custom provider is refreshed in parallel.
+  */
+ export async function POST(req: Request) {
+   let provider: string | undefined;
+   try {
+-    const body = await req.json() as { provider?: unknown };
++    const body = (await req.json()) as { provider?: unknown };
+     if (typeof body?.provider === "string" && body.provider.trim()) {
+       provider = body.provider.trim();
+     }
+@@ -24,6 +31,6 @@ export async function POST(req: Request) {
+     // An empty body means "every provider", the same as no provider field.
+   }
+ 
+-  const result = await shareModelCatalogRefresh(provider ? { providers: [provider] } : {});
++  const result = await runProviderModelsRefresh(provider ? { provider } : {});
+   return Response.json(result);
+ }
+diff --git a/app/api/plugins/check/route.ts b/app/api/plugins/check/route.ts
+index 9902b0e4..5a1db679 100644
+--- a/app/api/plugins/check/route.ts
++++ b/app/api/plugins/check/route.ts
+@@ -1,4 +1,5 @@
+ import { NextResponse } from "next/server";
++import { getAgentDir } from "@earendil-works/pi-coding-agent";
+ import type { PluginScope } from "@/lib/api-types";
+ import { cwdAccessRefusal } from "@/lib/file-access";
+ import { checkPluginUpdates } from "@/lib/plugin-updates";
+@@ -13,9 +14,11 @@ export async function POST(req: Request) {
+       source?: unknown;
+       scope?: unknown;
+     };
+-    const cwd = typeof body.cwd === "string" ? body.cwd : "";
+-    const refused = await cwdAccessRefusal(cwd);
+-    if (refused) return refused;
++    const rawCwd = typeof body.cwd === "string" ? body.cwd.trim() : "";
++    if (rawCwd) {
++      const refused = await cwdAccessRefusal(rawCwd);
++      if (refused) return refused;
++    }
+ 
+     const source = typeof body.source === "string" ? body.source : undefined;
+     const scope = body.scope === "global" || body.scope === "project"
+@@ -24,8 +27,13 @@ export async function POST(req: Request) {
+     if ((source && !scope) || (!source && scope)) {
+       return NextResponse.json({ error: "source and scope must be provided together" }, { status: 400 });
+     }
++    if (!rawCwd && scope === "project") {
++      return NextResponse.json({ error: "cwd required for project plugins" }, { status: 400 });
++    }
+ 
+-    const updates = await checkPluginUpdates(cwd, source && scope ? { source, scope } : undefined);
++    const effectiveCwd = rawCwd || getAgentDir();
++    const rawUpdates = await checkPluginUpdates(effectiveCwd, source && scope ? { source, scope } : undefined);
++    const updates = rawCwd ? rawUpdates : rawUpdates.filter((item) => item.scope === "global");
+     if (source && scope && updates.length === 0) {
+       return NextResponse.json({ error: "Configured package not found" }, { status: 404 });
+     }
+diff --git a/app/api/plugins/route.test.mjs b/app/api/plugins/route.test.mjs
+index ec92bb1a..1f0c510d 100644
+--- a/app/api/plugins/route.test.mjs
++++ b/app/api/plugins/route.test.mjs
+@@ -248,3 +248,30 @@ test("updating a local package stored relative to the agent dir succeeds", async
+   assert.equal(response.status, 200, body.error);
+   assert.deepEqual(await readPackages(), [stored]);
+ });
++
++test("lists and toggles global plugins without a project cwd while refusing project scope", async () => {
++  const alpha = await makePackage("global-no-cwd");
++  await writeFile(settingsPath, JSON.stringify({ packages: [alpha] }));
++
++  const listResponse = await GET(new Request("http://localhost/api/plugins"));
++  const listBody = await listResponse.json();
++  assert.equal(listResponse.status, 200);
++  assert.equal(listBody.projectResourcesLoaded, true);
++  assert.ok(listBody.packages.some((pkg) => pkg.source === alpha && pkg.scope === "global"));
++
++  const disableResponse = await POST(new Request("http://localhost/api/plugins", {
++    method: "POST",
++    headers: { host: "localhost", "content-type": "application/json" },
++    body: JSON.stringify({ action: "disable", source: alpha, scope: "global" }),
++  }));
++  const disableBody = await disableResponse.json();
++  assert.equal(disableResponse.status, 200);
++  assert.equal(disableBody.packages.find((pkg) => pkg.source === alpha)?.disabled, true);
++
++  const projectRefused = await POST(new Request("http://localhost/api/plugins", {
++    method: "POST",
++    headers: { host: "localhost", "content-type": "application/json" },
++    body: JSON.stringify({ action: "disable", source: "npm:proj", scope: "project" }),
++  }));
++  assert.equal(projectRefused.status, 400);
++});
+diff --git a/app/api/plugins/route.ts b/app/api/plugins/route.ts
+index 4d34f266..7d494601 100644
+--- a/app/api/plugins/route.ts
++++ b/app/api/plugins/route.ts
+@@ -353,14 +353,15 @@ function collectResources(paths: ResolvedPaths): {
+   return { countsByPackage, resourcesByPackage, standaloneExtensions, totals };
+ }
+ 
+-async function readPlugins(cwd: string): Promise<PluginsResponse> {
++async function readPlugins(cwd: string | null): Promise<PluginsResponse> {
+   const agentDir = getAgentDir();
+-  const projectTrust = getProjectTrustStatus(cwd, agentDir);
+-  const settingsManager = SettingsManager.create(cwd, agentDir, {
+-    projectTrusted: projectTrust.trusted,
++  const effectiveCwd = cwd ?? agentDir;
++  const projectTrust = cwd ? getProjectTrustStatus(cwd, agentDir) : null;
++  const settingsManager = SettingsManager.create(effectiveCwd, agentDir, {
++    projectTrusted: projectTrust?.trusted ?? false,
+   });
+   const packageManager = new DefaultPackageManager({
+-    cwd,
++    cwd: effectiveCwd,
+     agentDir,
+     settingsManager,
+   });
+@@ -389,7 +390,10 @@ async function readPlugins(cwd: string): Promise<PluginsResponse> {
+     });
+   }
+ 
+-  const packages = packageManager.listConfiguredPackages().map((pkg) => {
++  const packages = packageManager
++    .listConfiguredPackages()
++    .filter((pkg) => cwd !== null || toPluginScope(pkg.scope) === "global")
++    .map((pkg) => {
+     const scope = toPluginScope(pkg.scope);
+     const key = keyFor(pkg.source, scope);
+     const disabled = disabledByPackage.get(key) ?? false;
+@@ -421,23 +425,29 @@ async function readPlugins(cwd: string): Promise<PluginsResponse> {
+     } satisfies PluginPackageInfo;
+   });
+ 
++  const visibleStandaloneExtensions = cwd !== null
++    ? standaloneExtensions
++    : standaloneExtensions.filter((extension) => extension.scope === "global");
++
+   return {
+     packages,
+-    standaloneExtensions,
++    standaloneExtensions: visibleStandaloneExtensions,
+     totals,
+     diagnostics,
+-    projectResourcesLoaded: projectTrust.trusted,
++    projectResourcesLoaded: projectTrust?.trusted ?? true,
+   };
+ }
+ 
+ export async function GET(req: Request) {
+   const { searchParams } = new URL(req.url);
+-  const cwd = searchParams.get("cwd") ?? "";
++  const rawCwd = searchParams.get("cwd")?.trim() ?? "";
+ 
+   try {
+-    const refused = await cwdAccessRefusal(cwd);
+-    if (refused) return refused;
+-    return NextResponse.json(await readPlugins(cwd));
++    if (rawCwd) {
++      const refused = await cwdAccessRefusal(rawCwd);
++      if (refused) return refused;
++    }
++    return NextResponse.json(await readPlugins(rawCwd || null));
+   } catch (error) {
+     return NextResponse.json({ error: String(error) }, { status: 500 });
+   }
+@@ -462,17 +472,20 @@ export async function POST(req: Request) {
+       packages?: unknown;
+       cwd?: string;
+     };
+-    if (!body.cwd) return NextResponse.json({ error: "cwd required" }, { status: 400 });
++    const cwd = typeof body.cwd === "string" && body.cwd.trim() ? body.cwd.trim() : null;
+     if (!body.action) return NextResponse.json({ error: "action required" }, { status: 400 });
+-    const allowedRoots = await getAllowedFileRoots();
+-    if (!isExistingFilePathAllowed(body.cwd, allowedRoots)) {
+-      return NextResponse.json({ error: "Access denied" }, { status: 403 });
++    if (cwd) {
++      const allowedRoots = await getAllowedFileRoots();
++      if (!isExistingFilePathAllowed(cwd, allowedRoots)) {
++        return NextResponse.json({ error: "Access denied" }, { status: 403 });
++      }
+     }
+ 
+     const agentDir = getAgentDir();
+-    const projectTrust = getProjectTrustStatus(body.cwd, agentDir);
+-    const settingsManager = SettingsManager.create(body.cwd, agentDir, {
+-      projectTrusted: projectTrust.trusted,
++    const effectiveCwd = cwd ?? agentDir;
++    const projectTrusted = cwd ? getProjectTrustStatus(cwd, agentDir).trusted : false;
++    const settingsManager = SettingsManager.create(effectiveCwd, agentDir, {
++      projectTrusted,
+     });
+ 
+     if (body.packages !== undefined) {
+@@ -487,20 +500,26 @@ export async function POST(req: Request) {
+         settingsManager,
+         packages,
+         body.action === "disable",
+-        projectTrust.trusted,
++        projectTrusted,
+       );
+-      return NextResponse.json({ ...(await readPlugins(body.cwd)), results } satisfies PluginsBulkResponse);
++      return NextResponse.json({ ...(await readPlugins(cwd)), results } satisfies PluginsBulkResponse);
+     }
+ 
+     const scope = toPluginScope(body.scope);
+-    if (scope === "project" && !projectTrust.trusted) {
++    if (scope === "project" && !cwd) {
++      return NextResponse.json(
++        { error: "cwd required for project plugins" },
++        { status: 400 },
++      );
++    }
++    if (scope === "project" && !projectTrusted) {
+       return NextResponse.json(
+         { error: "Project resources must be trusted before modifying project plugins" },
+         { status: 403 },
+       );
+     }
+     const packageManager = new DefaultPackageManager({
+-      cwd: body.cwd,
++      cwd: effectiveCwd,
+       agentDir,
+       settingsManager,
+     });
+@@ -516,7 +535,7 @@ export async function POST(req: Request) {
+         return NextResponse.json({ error: `No matching package found for ${source}` }, { status: 404 });
+       }
+     } else if (body.action === "update") {
+-      if (!source && !projectTrust.trusted && packageManager.listConfiguredPackages().some((pkg) => pkg.scope === "project")) {
++      if (cwd && !source && !projectTrusted && packageManager.listConfiguredPackages().some((pkg) => pkg.scope === "project")) {
+         return NextResponse.json(
+           { error: "Project resources must be trusted before updating project plugins" },
+           { status: 403 },
+@@ -538,7 +557,7 @@ export async function POST(req: Request) {
+       return NextResponse.json({ error: `Unsupported action: ${body.action}` }, { status: 400 });
+     }
+ 
+-    return NextResponse.json(await readPlugins(body.cwd));
++    return NextResponse.json(await readPlugins(cwd));
+   } catch (error) {
+     return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
+   } finally {
+diff --git a/components/EnabledModelsSection.tsx b/components/EnabledModelsSection.tsx
+index 53262767..8bf0ad1f 100644
+--- a/components/EnabledModelsSection.tsx
++++ b/components/EnabledModelsSection.tsx
+@@ -13,6 +13,7 @@ import {
+ } from "./enabled-models-helpers";
+ import { ConfigButton, ConfigSwitch } from "./SettingsUi";
+ import { ModelContextWindow, type ModelContextSettings } from "./ModelContextWindow";
++import { notifyModelsCatalogRefreshed } from "./dartbin/ModelRefreshControls";
+ import { readJsonBody, readJsonOrThrow } from "@/lib/fetch-json";
+ import { errorMessage } from "@/lib/errors";
+ 
+@@ -88,6 +89,12 @@ export function useEnabledModels(cwd?: string | null): EnabledModelsController {
+ 
+   const [reloadKey, setReloadKey] = useState(0);
+ 
++  useEffect(() => {
++    const onExternalRefresh = () => setReloadKey((k) => k + 1);
++    window.addEventListener("dartbin:models-refreshed", onExternalRefresh);
++    return () => window.removeEventListener("dartbin:models-refreshed", onExternalRefresh);
++  }, []);
++
+   useEffect(() => {
+     const controller = new AbortController();
+     setLoading(true);
+@@ -346,9 +353,13 @@ function useCatalogRefresh(providerId: string, onChanged: () => void) {
+         if (data.reason === "offline") setNote("models.catalogOffline");
+         else if (!data.completed) setNote("models.catalogUnreachable");
+         else setNote(data.changed ? "models.catalogUpdated" : "models.catalogUnchanged");
+-        // Reload even when nothing moved for this provider: the pass may have
+-        // updated another one, and a stale panel is worse than a second read.
+-        if (data.changed) onChanged();
++        // Reload even when nothing moved for this provider: an earlier background
++        // or startup pass may have already written models-store.json before this
++        // click, and a stale panel is worse than a second read.
++        onChanged();
++        if (data.changed) {
++          notifyModelsCatalogRefreshed();
++        }
+       } catch {
+         setNote("models.catalogUnreachable");
+       } finally {
+diff --git a/components/ModelsConfig.tsx b/components/ModelsConfig.tsx
+index 9c00cd94..b2337fba 100644
+--- a/components/ModelsConfig.tsx
++++ b/components/ModelsConfig.tsx
+@@ -85,6 +85,13 @@ import { ProviderIcon } from "./ProviderIcon";
+ import { ProviderUsageSummary } from "./ProviderUsageSummary";
+ import { readJsonBody, readJsonOrThrow } from "@/lib/fetch-json";
+ import { errorMessage } from "@/lib/errors";
++import {
++  AllProvidersRefreshAction,
++  CustomProviderRefreshButton,
++  ManagedProviderRefreshButton,
++  mergeDiscoveredModelNames,
++  notifyModelsCatalogRefreshed,
++} from "./dartbin/ModelRefreshControls";
+ 
+ // ── Types ─────────────────────────────────────────────────────────────────────
+ 
+@@ -355,11 +362,13 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
+ 
+ // ── Provider detail ───────────────────────────────────────────────────────────
+ 
+-function ProviderDetail({ name, editingName, fallbackLabel, provider, onChange, onEditingNameChange, onRename, onDelete, onAddModels, enabledModels }: {
++function ProviderDetail({ name, editingName, fallbackLabel, provider, canPersistImmediately, onChange, onEditingNameChange, onRename, onDelete, onAddModels, onPersistedRefresh, enabledModels }: {
+   name: string; editingName: string; fallbackLabel: string; provider: ProviderEntry;
++  canPersistImmediately: boolean;
+   onChange: (p: ProviderEntry) => void; onEditingNameChange: (n: string) => void;
+   onRename: (n: string) => void; onDelete: () => void;
+-  onAddModels: (models: DiscoveredModel[]) => void; enabledModels: EnabledModelsController;
++  onAddModels: (models: DiscoveredModel[]) => void; onPersistedRefresh: () => void;
++  enabledModels: EnabledModelsController;
+ }) {
+   const { t } = useI18n();
+   const [discoveryState, setDiscoveryState] = useState<ModelDiscoveryState>({ phase: "idle" });
+@@ -452,6 +461,16 @@ function ProviderDetail({ name, editingName, fallbackLabel, provider, onChange,
+           </ConfigDetailHeaderInfo>
+           <ConfigDetailActions>
+             <EnabledModelsProviderSwitch providerId={name} controller={enabledModels} noteId={switchNoteId} />
++            {Boolean(provider.baseUrl?.trim()) && (
++              <CustomProviderRefreshButton
++                providerName={name}
++                provider={provider as Record<string, unknown>}
++                existingModelIds={existingModelIds}
++                canPersistImmediately={canPersistImmediately}
++                onSyncModels={onAddModels}
++                onPersisted={onPersistedRefresh}
++              />
++            )}
+             <ConfigButton variant="danger" size="small" onClick={onDelete}>{t("i18n.delete")}</ConfigButton>
+           </ConfigDetailActions>
+         </ConfigDetailHeader>
+@@ -496,19 +515,17 @@ function ProviderDetail({ name, editingName, fallbackLabel, provider, onChange,
+       </ConfigField>
+ 
+       <div style={{ borderTop: "1px solid var(--border)", paddingTop: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+-        {discoveryState.phase !== "success" && (
+-          <button
+-            onClick={handleDiscoverModels}
+-            disabled={discoveryState.phase === "loading"}
+-            style={{
+-              alignSelf: "flex-start", height: 30, padding: "0 12px", border: "1px solid var(--border)", borderRadius: 5,
+-              background: "var(--bg-panel)", color: discoveryState.phase === "loading" ? "var(--text-dim)" : "var(--text-muted)",
+-              cursor: discoveryState.phase === "loading" ? "not-allowed" : "pointer", fontSize: 11,
+-            }}
+-          >
+-            {discoveryState.phase === "loading" ? t("models.discoveryFetching") : t("models.discoveryFetch")}
+-          </button>
+-        )}
++        <button
++          onClick={handleDiscoverModels}
++          disabled={discoveryState.phase === "loading"}
++          style={{
++            alignSelf: "flex-start", height: 30, padding: "0 12px", border: "1px solid var(--border)", borderRadius: 5,
++            background: "var(--bg-panel)", color: discoveryState.phase === "loading" ? "var(--text-dim)" : "var(--text-muted)",
++            cursor: discoveryState.phase === "loading" ? "not-allowed" : "pointer", fontSize: 11,
++          }}
++        >
++          {discoveryState.phase === "loading" ? t("models.discoveryFetching") : t("models.discoveryFetch")}
++        </button>
+ 
+         {discoveryState.phase === "error" && (
+           <div style={{ padding: "7px 9px", border: "1px solid rgba(239,68,68,0.3)", borderRadius: 5, color: "var(--danger)", fontSize: 11, lineHeight: 1.4 }}>
+@@ -1665,6 +1682,15 @@ function OAuthDetail({ provider, onRefresh, enabledModels, contextSettings }: {
+             </ConfigButton>
+           ) : (
+             <>
++              {provider.loggedIn && (
++                <ManagedProviderRefreshButton
++                  providerId={provider.id}
++                  onRefreshed={() => {
++                    enabledModels.refresh();
++                    onRefresh();
++                  }}
++                />
++              )}
+               <ConfigButton
+                 variant="primary"
+                 size="small"
+@@ -1865,6 +1891,16 @@ function ApiKeyDetail({ provider, onRefresh, enabledModels, contextSettings }: {
+                {provider.configured ? t("i18n.configured") : provider.unresolved ? t("models.storedKeyUnresolved") : t("i18n.notConfigured")}
+             </span>
+           </div>
++          {provider.configured && (
++            <ManagedProviderRefreshButton
++              providerId={provider.id}
++              disabled={saving || removing}
++              onRefreshed={() => {
++                enabledModels.refresh();
++                onRefresh();
++              }}
++            />
++          )}
+           {hasStoredKey && (
+             <ConfigButton
+               variant="danger"
+@@ -2176,27 +2212,30 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, initialTar
+     .catch(() => false)
+     .finally(() => setAuthListed(true)), []);
+ 
++  const reloadModelsConfig = useCallback(async (selectFallback = false) => {
++    const r = await fetch("/api/models-config");
++    const d = await readJsonOrThrow<ModelsJson>(r);
++    const normalized = d.providers ? d : { ...d, providers: {} };
++    setConfig(normalized);
++    setSavedConfig(normalized);
++    savedProvidersRef.current = new Set(Object.keys(normalized.providers ?? {}));
++    savedModelIdsRef.current = savedModelIds(normalized);
++    renamesRef.current.clear();
++    setSavedNames(savedProviderNames(normalized));
++    const keys = Object.keys(normalized.providers ?? {});
++    setSelection((current) => current && customSelectionExists(normalized, current)
++      ? current
++      : selectFallback && keys[0]
++        ? { type: "provider", name: keys[0] }
++        : current);
++  }, []);
++
+   useEffect(() => {
+-    fetch("/api/models-config")
+-      .then((r) => readJsonOrThrow<ModelsJson>(r))
+-      .then((d) => {
+-        const normalized = d.providers ? d : { ...d, providers: {} };
+-        setConfig(normalized);
+-        setSavedConfig(normalized);
+-        savedProvidersRef.current = new Set(Object.keys(normalized.providers ?? {}));
+-        savedModelIdsRef.current = savedModelIds(normalized);
+-        setSavedNames(savedProviderNames(normalized));
+-        const keys = Object.keys(normalized.providers ?? {});
+-        setSelection((current) => current && customSelectionExists(normalized, current)
+-          ? current
+-          : keys[0]
+-            ? { type: "provider", name: keys[0] }
+-            : null);
+-      })
++    reloadModelsConfig(true)
+       .catch((e: unknown) => setLoadError(errorMessage(e)))
+       .finally(() => setLoading(false));
+     refreshAuthProviders();
+-  }, [refreshAuthProviders]);
++  }, [refreshAuthProviders, reloadModelsConfig]);
+ 
+   useEffect(() => {
+     if (selection) setLastSettingsSelection("models", JSON.stringify(selection));
+@@ -2341,7 +2380,7 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, initialTar
+         discovered.filter((model) => !known.has(model.id)).length,
+       );
+       const provider = prev.providers?.[providerName] ?? {};
+-      const models = [...(provider.models ?? [])];
++      const models = mergeDiscoveredModelNames(provider.models ?? [], discovered);
+       const existingIds = new Set(models.map((model) => model.id));
+       for (const discoveredModel of discovered) {
+         if (existingIds.has(discoveredModel.id)) continue;
+@@ -2539,6 +2578,7 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, initialTar
+       savedModelIdsRef.current = savedModelIds(draft);
+       renamesRef.current.clear();
+       enabledModels.resync(renames, modelRenames);
++      notifyModelsCatalogRefreshed();
+       // Runtime names follow the saved ids and `name`s. Until they arrive, the old runtime
+       // name still equals the old saved `name`, so both move together.
+       const nextSavedNames = savedProviderNames(draft);
+@@ -2603,11 +2643,17 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, initialTar
+           editingName={providerNameDraft?.provider === selection.name ? providerNameDraft.name : selection.name}
+           fallbackLabel={customProviderLabel(selection.name, {})}
+           provider={provider}
++          canPersistImmediately={!dirty && savedProvidersRef.current.has(selection.name)}
+           onChange={(p) => updateProvider(selection.name, p)}
+           onEditingNameChange={(n) => setProviderNameDraft(n === selection.name ? null : { provider: selection.name, name: n })}
+           onRename={(n) => renameProvider(selection.name, n)}
+           onDelete={() => deleteProvider(selection.name)}
+           onAddModels={(models) => addDiscoveredModels(selection.name, models)}
++          onPersistedRefresh={() => {
++            void reloadModelsConfig(false);
++            enabledModels.refresh();
++            void refreshAuthProviders();
++          }}
+           enabledModels={enabledModels}
+         />
+       );
+@@ -2845,6 +2891,16 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, initialTar
+               })}
+             </ConfigSidebarList>
+ 
++            <AllProvidersRefreshAction
++              dirty={dirty}
++              disabled={loading || saving || loadError !== null}
++              onReloadModelsConfig={() => reloadModelsConfig(false)}
++              onRefreshProviders={() => {
++                enabledModels.refresh();
++                void refreshAuthProviders();
++              }}
++            />
++
+             {/* Add provider */}
+             {/* The picker chooses first; its choice opens the detail on a phone. */}
+             <ConfigListAction onClick={(event) => { event.preventDefault(); setPickerOpen(true); }}>{t("i18n.addProvider")}</ConfigListAction>
+diff --git a/components/ModelSelector.tsx b/components/ModelSelector.tsx
+index 47e9863e..3364c23f 100644
+--- a/components/ModelSelector.tsx
++++ b/components/ModelSelector.tsx
+@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
+ import { useI18n } from "@/hooks/useI18n";
+ import { useIsMobile } from "@/hooks/useIsMobile";
+ import { SelectorRow } from "./SelectorRow";
++import { MaterialIcon } from "./dartbin/MaterialIcon";
+ 
+ export interface ModelSelectorOption {
+   provider: string;
+@@ -189,6 +190,9 @@ export function ModelSelector({
+     setFilter("");
+   }, [locked]);
+ 
++  // The composer toolbar draws every control icon at 16px; the form field keeps its smaller glyph.
++  const chipIconSize = variant === "field" ? 11 : 16;
++
+   const buttonStyle: CSSProperties = variant === "field"
+     ? {
+         display: "flex",
+@@ -287,8 +291,8 @@ export function ModelSelector({
+           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" style={{ animation: "spin 0.8s linear infinite", flexShrink: 0 }} aria-hidden="true">
+             <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+           </svg>
+-        ) : (
+-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
++        ) : variant === "field" ? (
++          <svg width={chipIconSize} height={chipIconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+             <rect x="4" y="4" width="16" height="16" rx="2" />
+             <rect x="9" y="9" width="6" height="6" />
+             <line x1="9" y1="1" x2="9" y2="4" /><line x1="15" y1="1" x2="15" y2="4" />
+@@ -296,13 +300,13 @@ export function ModelSelector({
+             <line x1="20" y1="9" x2="23" y2="9" /><line x1="20" y1="14" x2="23" y2="14" />
+             <line x1="1" y1="9" x2="4" y2="9" /><line x1="1" y1="14" x2="4" y2="14" />
+           </svg>
+-        )}
+-        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{currentName}</span>
+-        {variant === "field" && (
+-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, color: "var(--text-dim)" }}>
+-            <polyline points="6 9 12 15 18 9" />
++        ) : (
++          <svg width={chipIconSize} height={chipIconSize} viewBox="0 0 24 24" aria-hidden="true" style={{ flexShrink: 0 }}>
++            <path d="M12 2.4c.58 4.9 2.72 7.04 7.6 7.6-4.88.56-7.02 2.7-7.6 7.6-.58-4.9-2.72-7.04-7.6-7.6 4.88-.56 7.02-2.7 7.6-7.6Z" fill="var(--accent)" />
+           </svg>
+         )}
++        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{currentName}</span>
++        <MaterialIcon name="expand_more" size={16} style={{ color: "var(--text-dim)" }} />
+       </button>
+ 
+       {open && anchorRect && (() => {
+@@ -333,7 +337,7 @@ export function ModelSelector({
+           <div
+             ref={panelRef}
+             role="listbox"
+-            className={openAbove ? "motion-open-up" : "motion-open-down"}
++            className={openAbove ? "motion-open-up db-agy-menu" : "motion-open-down db-agy-menu"}
+             aria-label={ariaLabel}
+             style={{
+               position: "fixed",
+diff --git a/components/PluginsConfig.tsx b/components/PluginsConfig.tsx
+index 9b969214..5c064541 100644
+--- a/components/PluginsConfig.tsx
++++ b/components/PluginsConfig.tsx
+@@ -50,6 +50,13 @@ import {
+ import { itemsToSwitch, projectTrustReloadKey, scopeLabel } from "./settings-ui-helpers";
+ import type { Translate } from "@/lib/i18n/types";
+ import { readJsonOrThrow } from "@/lib/fetch-json";
++import {
++  MAGPIE_FEATURED_KEY,
++  MagpieFeaturedCard,
++  MagpiePluginDetail,
++  MagpieSidebarGroup,
++  useMagpiePluginController,
++} from "./dartbin/MagpiePluginPanel";
+ import { errorMessage } from "@/lib/errors";
+ 
+ type PluginScope = PluginPackageInfo["scope"];
+@@ -127,9 +134,9 @@ function versionSummary(pkg: PluginPackageInfo, t: Translate): string {
+ }
+ 
+ /** Where pi installs a package of this scope (`DefaultPackageManager`'s npm and git roots). */
+-function installLocation(scope: PluginScope, cwd: string): string {
++function installLocation(scope: PluginScope, cwd: string | null): string {
+   return scope === "project"
+-    ? `${shortenPath(cwd)}/.pi/{npm,git}`
++    ? `${cwd ? shortenPath(cwd) : "."}/.pi/{npm,git}`
+     : "~/.pi/agent/{npm,git}";
+ }
+ 
+@@ -251,8 +258,9 @@ function AddPluginPanel({
+   onSourceChange,
+   onScopeChange,
+   onInstall,
++  featuredBanner,
+ }: {
+-  cwd: string;
++  cwd: string | null;
+   source: string;
+   scope: PluginScope;
+   projectResourcesLoaded: boolean;
+@@ -261,10 +269,14 @@ function AddPluginPanel({
+   onSourceChange: (value: string) => void;
+   onScopeChange: (scope: PluginScope) => void;
+   onInstall: () => void;
++  featuredBanner?: React.ReactNode;
+ }) {
+   const { t } = useI18n();
++  const effectiveScope: PluginScope = cwd ? scope : "global";
+ 
+   return (
++    <>
++    {featuredBanner}
+     <ConfigAddSourcePanel
+       title={t("i18n.addPlugin")}
+       catalogs={[{
+@@ -283,14 +295,14 @@ function AddPluginPanel({
+       }]}
+       target={
+         <ConfigSaveTarget
+-          value={scope}
++          value={effectiveScope}
+           label={t("config.saveTo")}
+           options={[
+             { value: "global", label: scopeLabel("global", t) },
+-            { value: "project", label: scopeLabel("project", t), disabled: !projectResourcesLoaded },
++            { value: "project", label: scopeLabel("project", t), disabled: !cwd || !projectResourcesLoaded },
+           ]}
+-          path={installLocation(scope, cwd)}
+-          disabledReason={t("trust.projectScopeUnavailable")}
++          path={installLocation(effectiveScope, cwd)}
++          disabledReason={cwd ? t("trust.projectScopeUnavailable") : t("settings.projectRequired")}
+           onChange={onScopeChange}
+         />
+       }
+@@ -315,6 +327,7 @@ function AddPluginPanel({
+         {busy ? t("i18n.installing") : t("i18n.install")}
+       </ConfigButton>
+     </ConfigAddSourcePanel>
++    </>
+   );
+ }
+ 
+@@ -333,7 +346,7 @@ function PackageDetail({
+   onReloadSession,
+ }: {
+   pkg: PluginPackageInfo;
+-  cwd: string;
++  cwd: string | null;
+   busyKey: string | null;
+   actionError: string | null;
+   actionMessage: string | null;
+@@ -502,9 +515,11 @@ function PackageDetail({
+         <ConfigDetailGridRow label={t("i18n.installedPath")} tone={pkg.installedPath ? "muted" : "error"} mono>
+           {pkg.installedPath ? shortenPath(pkg.installedPath) : t("i18n.notFound")}
+         </ConfigDetailGridRow>
+-        <ConfigDetailGridRow label={t("i18n.cwd")} tone="dim" mono>
+-          {shortenPath(cwd)}
+-        </ConfigDetailGridRow>
++        {cwd && (
++          <ConfigDetailGridRow label={t("i18n.cwd")} tone="dim" mono>
++            {shortenPath(cwd)}
++          </ConfigDetailGridRow>
++        )}
+       </ConfigDetailGrid>
+ 
+       {!pkg.disabled && (
+@@ -564,7 +579,7 @@ export function PluginsConfig({
+   embedded = false,
+   trust,
+ }: {
+-  cwd: string;
++  cwd: string | null;
+   sessionId: string | null;
+   onClose: () => void;
+   onReloaded?: () => void;
+@@ -576,7 +591,7 @@ export function PluginsConfig({
+   const [data, setData] = useState<PluginsResponse | null>(null);
+   const [loading, setLoading] = useState(true);
+   const [error, setError] = useState<string | null>(null);
+-  const [selected, setSelected] = useState<string | null>(() => getLastSettingsSelection("plugins", cwd));
++  const [selected, setSelected] = useState<string | null>(() => getLastSettingsSelection("plugins", cwd) ?? MAGPIE_FEATURED_KEY);
+   const [addMode, setAddMode] = useState(false);
+   const [installSource, setInstallSource] = useState("");
+   const [installScope, setInstallScope] = useState<PluginScope>("global");
+@@ -608,20 +623,17 @@ export function PluginsConfig({
+     setError(null);
+     setGroupStatus(null);
+     try {
+-      const res = await fetch(`/api/plugins?cwd=${encodeURIComponent(cwd)}`);
++      const url = cwd ? `/api/plugins?cwd=${encodeURIComponent(cwd)}` : "/api/plugins";
++      const res = await fetch(url);
+       const next = await readJsonOrThrow<PluginsResponse>(res);
+       setData(next);
+-      setAddMode((current) => (next.packages.length === 0 && next.standaloneExtensions.length === 0) || current);
+       setSelected((current) => {
++        if (current === MAGPIE_FEATURED_KEY) return current;
+         if (current && (
+           next.packages.some((pkg) => packageKey(pkg) === current)
+           || next.standaloneExtensions.some((extension) => extensionKey(extension) === current)
+         )) return current;
+-        return next.packages[0]
+-          ? packageKey(next.packages[0])
+-          : next.standaloneExtensions[0]
+-            ? extensionKey(next.standaloneExtensions[0])
+-            : null;
++        return MAGPIE_FEATURED_KEY;
+       });
+     } catch (err) {
+       setError(errorMessage(err));
+@@ -630,6 +642,17 @@ export function PluginsConfig({
+     }
+   }, [cwd]);
+ 
++  const magpieController = useMagpiePluginController({
++    cwd: cwd ?? "",
++    sessionId,
++    onPluginsChanged: loadPlugins,
++    onReloaded,
++  });
++
++  useEffect(() => {
++    if (!cwd && installScope === "project") setInstallScope("global");
++  }, [cwd, installScope]);
++
+   useEffect(() => {
+     setUpdateStatuses({});
+     setUpdateError(null);
+@@ -666,7 +689,7 @@ export function PluginsConfig({
+         method: "POST",
+         headers: { "Content-Type": "application/json" },
+         body: JSON.stringify({
+-          cwd,
++          ...(cwd ? { cwd } : {}),
+           source: pkg?.source,
+           scope: pkg?.scope,
+         }),
+@@ -700,7 +723,7 @@ export function PluginsConfig({
+       const res = await fetch("/api/plugins", {
+         method: "POST",
+         headers: { "Content-Type": "application/json" },
+-        body: JSON.stringify({ action: "update", cwd }),
++        body: JSON.stringify({ action: "update", ...(cwd ? { cwd } : {}) }),
+       });
+       const next = await readJsonOrThrow<PluginsResponse>(res);
+       setData(next);
+@@ -726,7 +749,7 @@ export function PluginsConfig({
+       const res = await fetch("/api/plugins", {
+         method: "POST",
+         headers: { "Content-Type": "application/json" },
+-        body: JSON.stringify({ action, source: pkg.source, scope: pkg.scope, cwd }),
++        body: JSON.stringify({ action, source: pkg.source, scope: pkg.scope, ...(cwd ? { cwd } : {}) }),
+       });
+       const next = await readJsonOrThrow<PluginsResponse>(res);
+       setData(next);
+@@ -790,7 +813,7 @@ export function PluginsConfig({
+         headers: { "Content-Type": "application/json" },
+         body: JSON.stringify({
+           action,
+-          cwd,
++          ...(cwd ? { cwd } : {}),
+           packages: targets.map(({ source }) => ({ source, scope })),
+         }),
+       });
+@@ -824,7 +847,8 @@ export function PluginsConfig({
+     const source = normalizePluginSourceInput(installSource).trim();
+     if (!source) return;
+     setInstallSource(source);
+-    const key = `${installScope}\0${source}`;
++    const scope: PluginScope = cwd ? installScope : "global";
++    const key = `${scope}\0${source}`;
+     setBusyKey(`install:${key}`);
+     setActionError(null);
+     setActionMessage(null);
+@@ -833,11 +857,11 @@ export function PluginsConfig({
+       const res = await fetch("/api/plugins", {
+         method: "POST",
+         headers: { "Content-Type": "application/json" },
+-        body: JSON.stringify({ action: "install", source, scope: installScope, cwd }),
++        body: JSON.stringify({ action: "install", source, scope, ...(cwd ? { cwd } : {}) }),
+       });
+       const next = await readJsonOrThrow<PluginsResponse>(res);
+       setData(next);
+-      const installed = findInstalledPackage(next.packages, source, installScope);
++      const installed = findInstalledPackage(next.packages, source, scope);
+       setSelected(installed ? packageKey(installed) : key);
+       setAddMode(false);
+       setInstallSource("");
+@@ -875,13 +899,23 @@ export function PluginsConfig({
+   const footerBusy = loading || busyKey !== null || checkingUpdates.size > 0 || updatingAll;
+ 
+   return (
+-    <ConfigPanelShell embedded={embedded} title={t("common.plugins")} subtitle={shortenPath(cwd)} closeLabel={t("i18n.close")} onClose={onClose}>
++    <ConfigPanelShell embedded={embedded} title={t("common.plugins")} subtitle={cwd ? shortenPath(cwd) : undefined} closeLabel={t("i18n.close")} onClose={onClose}>
+ 
+-        {!projectResourcesLoaded && <ConfigTrustNotice message={t("trust.pluginsNotLoaded")} />}
++        {Boolean(cwd) && !projectResourcesLoaded && <ConfigTrustNotice message={t("trust.pluginsNotLoaded")} />}
+ 
+         <ConfigSplitView>
+           <ConfigSidebar>
+             <ConfigSidebarList>
++              <MagpieSidebarGroup
++                controller={magpieController}
++                selected={!addMode && selected === MAGPIE_FEATURED_KEY}
++                onSelect={() => {
++                  setSelected(MAGPIE_FEATURED_KEY);
++                  setAddMode(false);
++                  setActionError(null);
++                  setActionMessage(null);
++                }}
++              />
+               {loading ? (
+                 <div className="config-sidebar-message">
+                   {t("i18n.loading")}
+@@ -890,10 +924,6 @@ export function PluginsConfig({
+                 <div className="config-sidebar-message is-error">
+                   {error}
+                 </div>
+-              ) : packages.length === 0 && standaloneExtensions.length === 0 ? (
+-                <div className="config-sidebar-message is-empty">
+-                  {t("i18n.noPlugins")}
+-                </div>
+               ) : (
+                 <>
+                   {standaloneExtensions.length > 0 && (
+@@ -1002,7 +1032,18 @@ export function PluginsConfig({
+                 onSourceChange={setInstallSource}
+                 onScopeChange={setInstallScope}
+                 onInstall={installPlugin}
++                featuredBanner={
++                  <MagpieFeaturedCard
++                    controller={magpieController}
++                    onOpenDetail={() => {
++                      setSelected(MAGPIE_FEATURED_KEY);
++                      setAddMode(false);
++                    }}
++                  />
++                }
+               />
++            ) : selected === MAGPIE_FEATURED_KEY ? (
++              <MagpiePluginDetail controller={magpieController} />
+             ) : loading ? null : selectedExtension ? (
+               <StandaloneExtensionDetail extension={selectedExtension} />
+             ) : selectedPackage ? (
+diff --git a/instrumentation-node.ts b/instrumentation-node.ts
+index 43d6baa8..f51c81b3 100644
+--- a/instrumentation-node.ts
++++ b/instrumentation-node.ts
+@@ -2,8 +2,11 @@ import { configureHttpDispatcherFromSettings } from "@/lib/http-dispatcher";
+ import { closeAllAgentEventStreams } from "@/lib/agent-event-stream";
+ import { applyCodemodeWorkerDefault } from "@/lib/codemode-workers";
+ import { exitWithLauncher, ignoreClosedOutput } from "@/lib/server-process";
++import { refreshModelsOnceAtStartup } from "@/lib/dartbin/startup-model-refresh";
++import { startScheduler } from "@/lib/scheduled-tasks";
++import { restartRelayFromConfig } from "@/lib/relay/runtime";
+ 
+-export function registerNodeInstrumentation(): void {
++export async function registerNodeInstrumentation(): Promise<void> {
+   // Before anything else: a dead stdout or stderr must not become an
+   // uncaughtException loop, and a server whose launcher is gone shuts down.
+   ignoreClosedOutput();
+@@ -12,12 +15,35 @@ export function registerNodeInstrumentation(): void {
+   // Before any session can run a codemode script (lib/codemode-workers.ts).
+   applyCodemodeWorkerDefault();
+ 
++  // A candidate that fails its sandbox check must not dispatch scheduled jobs
++  // or connect to the relay before the desktop starts the previous runtime.
++  if (process.env.DARTBIN_MANAGED_RUNTIME === "1") {
++    const { checkCodemodeSandbox } = await import("@/lib/builtin-extensions");
++    const sandbox = await checkCodemodeSandbox();
++    if (!sandbox.available) throw new Error(`Pi runtime self-test failed: ${sandbox.reason}`);
++  }
++
+   // The pi CLI applies settings' `httpIdleTimeoutMs` to the same undici
+   // body/header timeouts, so a Web UI session gets the timeout the user
+   // configured. Without it the built-in five minutes aborts a provider stream
+   // that stays quiet for longer, which a CLI session tolerates.
+   configureHttpDispatcherFromSettings();
+ 
++  // One bounded provider-catalog pass per boot, so a model a provider shipped
++  // since the last run is visible without pressing "Refresh catalog".
++  refreshModelsOnceAtStartup();
++
++  // Scheduled tasks must fire without anyone having opened a page.
++  if (process.env.PI_WEB_DISABLE_SCHEDULER !== "1") startScheduler();
++
++  // The relay connection (Settings -> Remote relay) must also come up without a
++  // page: a phone reaches this computer through it.
++  if (process.env.PI_WEB_DISABLE_RELAY !== "1") {
++    void restartRelayFromConfig().catch((error) => {
++      console.error("[relay] could not start:", error instanceof Error ? error.message : error);
++    });
++  }
++
+   // In production Next 16 answers SIGINT/SIGTERM with server.close() and waits
+   // for every connection to end, without a timeout. SSE streams only end when
+   // the client disconnects, so close them here or the process never exits.
+diff --git a/instrumentation.ts b/instrumentation.ts
+index b2c2ba4a..fcaa31c1 100644
+--- a/instrumentation.ts
++++ b/instrumentation.ts
+@@ -6,6 +6,6 @@ export async function register(): Promise<void> {
+   // Node calls in the Edge module.
+   if (process.env.NEXT_RUNTIME === "nodejs") {
+     const { registerNodeInstrumentation } = await import("./instrumentation-node");
+-    registerNodeInstrumentation();
++    await registerNodeInstrumentation();
+   }
+ }

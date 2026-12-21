@@ -1090,20 +1090,26 @@ fn start_pi_runtime(
     token: &str,
     instance: &str,
 ) -> Result<(Url, DesktopServer), Box<dyn std::error::Error>> {
-    let bundled = pi_runtime::bundled_version();
+    let bundled = pi_runtime::bundled_identity();
     let mut recovered = false;
-    for (version, path) in pi_runtime::candidates(app, &bundled) {
-        match start_packaged_server(app, token, instance, Some(&path.join("server"))) {
+    for candidate in pi_runtime::candidates(app, &bundled) {
+        match start_packaged_server(app, token, instance, Some(&candidate.path.join("server"))) {
             Ok(started) => {
-                app.manage(pi_runtime::RuntimeState::new(version, recovered));
+                if let Ok(root) = pi_runtime::runtime_dir(app) {
+                    pi_runtime::prune_older_bundles(&root, &candidate.identity);
+                }
+                app.manage(pi_runtime::RuntimeState::new(candidate.identity, recovered));
                 return Ok(started);
             }
             Err(error) => {
                 if error.is::<NodeProblem>() {
                     return Err(error);
                 }
-                desktop_log(app, &format!("Pi runtime {version} did not start: {error}"));
-                if let Err(error) = pi_runtime::reject(&path) {
+                desktop_log(
+                    app,
+                    &format!("Pi runtime {} did not start: {error}", candidate.bundle_id),
+                );
+                if let Err(error) = pi_runtime::reject(&candidate.path) {
                     desktop_log(app, &format!("Could not mark failed Pi runtime: {error}"));
                 }
                 recovered = true;
@@ -1111,6 +1117,9 @@ fn start_pi_runtime(
         }
     }
     let started = start_packaged_server(app, token, instance, None)?;
+    if let Ok(root) = pi_runtime::runtime_dir(app) {
+        pi_runtime::prune_older_bundles(&root, &bundled);
+    }
     app.manage(pi_runtime::RuntimeState::new(bundled, recovered));
     Ok(started)
 }
@@ -1729,7 +1738,7 @@ pub fn run() {
             #[cfg(not(feature = "custom-protocol"))]
             let started = {
                 app.manage(pi_runtime::RuntimeState::new(
-                    pi_runtime::bundled_version(),
+                    pi_runtime::bundled_identity(),
                     false,
                 ));
                 start_development_server(app.handle())

@@ -1,0 +1,1759 @@
+/* ==========================================================================
+   DartBin Visual Bridge for pi-web 0.21+
+
+   Upgrade-safe design layer: loaded LAST in app/layout.tsx after all upstream
+   pi-web stylesheets (globals.css, settings.css, sidebar.css, sidebar-menu.css,
+   debug-panel.css, system-panels.css, session-info.css) and dartbin-theme.css.
+   No upstream stylesheet or JSX layout needs to be forked.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. Palette & Surface Alignment (light & dark themes only)
+   Scoped to [data-theme="light"] / [data-theme="dark"] so other readable
+   themes (mist, rose, midnight, etc.) keep their own colors intact.
+   -------------------------------------------------------------------------- */
+:root,
+[data-theme="light"] {
+  --bg: #f8f9fb;
+  --bg-panel: #f8f9fb;
+  --surface: #ffffff;
+  --workbench-bg: #ffffff;
+  --surface-elevated: #ffffff;
+  --surface-muted: rgba(255, 255, 255, 0.72);
+  --bg-hover: rgba(32, 33, 36, 0.045);
+  --bg-selected: rgba(32, 33, 36, 0.08);
+  --sidebar-selected: #ffffff;
+  --border: rgba(32, 33, 36, 0.12);
+  --separator: rgba(32, 33, 36, 0.08);
+  --text: #1f1f1f;
+  --text-muted: #5f6368;
+  --text-dim: #80868b;
+  --text-meta: #5f6368;
+  --accent: #1a73e8;
+  --accent-hover: #1557b0;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(26, 115, 232, 0.1);
+  --accent-border: rgba(26, 115, 232, 0.28);
+  --user-bg: #f1f3f4;
+  --user-border: rgba(32, 33, 36, 0.08);
+  --assistant-bg: transparent;
+  --tool-bg: #f8f9fb;
+  --bg-subtle: #f1f3f4;
+  --danger: #d93025;
+  --success: #1e8e3e;
+  --warning: #b06000;
+}
+
+html.dark,
+[data-theme="dark"] {
+  --bg: #101012;
+  --bg-panel: #101012;
+  --surface: #17171a;
+  --workbench-bg: #17171a;
+  --surface-elevated: #1e1e22;
+  --surface-muted: rgba(23, 23, 26, 0.72);
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-selected: rgba(255, 255, 255, 0.1);
+  --sidebar-selected: #1e1e22;
+  --border: rgba(255, 255, 255, 0.12);
+  --separator: rgba(255, 255, 255, 0.08);
+  --text: #e8eaed;
+  --text-muted: #9aa0a6;
+  --text-dim: #80868b;
+  --text-meta: #9aa0a6;
+  --accent: #8ab4f8;
+  --accent-hover: #aecbfa;
+  --accent-contrast: #0b0b0d;
+  --accent-soft: rgba(138, 180, 248, 0.14);
+  --accent-border: rgba(138, 180, 248, 0.32);
+  --user-bg: #1e1e22;
+  --user-border: rgba(255, 255, 255, 0.1);
+  --assistant-bg: transparent;
+  --tool-bg: #17171a;
+  --bg-subtle: #1e1e22;
+  --danger: #f28b82;
+  --success: #81c995;
+  --warning: #fdd663;
+}
+
+/* Global typography & selection polish */
+html,
+body {
+  font-family: var(--font-ui-default);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background: var(--selection);
+}
+
+/* --------------------------------------------------------------------------
+   2. Sidebar Chrome & Virtualized Session Tree (0.21 sidebar.css / sidebar-menu.css)
+   Preserve inline row heights/offsets computed by SessionTree; refine chrome,
+   active cards, pills, and popover menus.
+   -------------------------------------------------------------------------- */
+.sidebar-container {
+  background: var(--bg-panel) !important;
+  border-right-color: var(--separator) !important;
+}
+
+.sidebar-header {
+  border-bottom-color: var(--separator);
+}
+
+.sidebar-tab,
+.sidebar-new-button,
+.sidebar-search-toggle {
+  transition:
+    background-color var(--dur-fast) var(--ease-native),
+    color var(--dur-fast) var(--ease-native),
+    border-color var(--dur-fast) var(--ease-native);
+}
+
+.sidebar-new-button:not(:disabled) {
+  color: var(--accent);
+  font-weight: var(--fw-medium);
+}
+
+.sidebar-new-button:not(:disabled):hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.sidebar-workspace-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-bottom: var(--hairline) solid var(--separator);
+}
+
+.sidebar-workspace-rows .sidebar-header-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--fs-small);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-native),
+    color var(--dur-fast) var(--ease-native),
+    box-shadow var(--dur-fast) var(--ease-native);
+}
+
+.sidebar-workspace-rows .sidebar-header-row:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.sidebar-workspace-rows .sidebar-header-row.is-active {
+  background: var(--sidebar-selected);
+  box-shadow: var(--shadow-control), inset 0 0 0 1px var(--separator);
+  color: var(--text);
+  font-weight: var(--fw-medium);
+}
+
+.sidebar-search {
+  padding: 6px 8px 4px;
+}
+
+.sidebar-search-input {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--db-pill-radius);
+  background: var(--surface);
+  color: var(--text);
+  transition:
+    border-color var(--dur-fast) var(--ease-native),
+    box-shadow var(--dur-fast) var(--ease-native);
+}
+
+.sidebar-search-input:focus {
+  outline: none;
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* Tree groups & raised white card for selected session */
+.session-tree-group,
+.file-tree-row {
+  border-radius: var(--radius-sm);
+}
+
+.session-tree-session {
+  border-radius: 10px;
+}
+
+.session-tree-session.is-selected {
+  background: var(--sidebar-selected);
+  box-shadow: var(--shadow-control), inset 0 0 0 1px var(--separator);
+}
+
+.session-tree-session.is-selected:not(.is-confirming)::before {
+  top: 7px;
+  bottom: 7px;
+  left: 3px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.session-tree-session.is-selected .session-tree-title {
+  color: var(--text);
+  font-weight: var(--fw-medium);
+}
+
+.session-tree-action,
+.file-tree-action {
+  border-radius: var(--db-pill-radius);
+}
+
+/* Floating sidebar menus */
+.sidebar-menu {
+  padding: 6px;
+  border-color: var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-popover);
+}
+
+.sidebar-menu-item {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  transition: background-color var(--dur-fast) var(--ease-native);
+}
+
+/* --------------------------------------------------------------------------
+   3. Center Workbench, Empty New-Session Aura & Top Bar
+   -------------------------------------------------------------------------- */
+.chat-content {
+  background: var(--workbench-bg);
+}
+
+/* Pastel Antigravity welcome aura behind fresh empty sessions */
+.chat-content:has(.new-session-hero) {
+  background-color: var(--workbench-bg);
+  background-image: var(--db-aura);
+}
+
+.new-session-brand-text {
+  font-family: var(--font-display);
+}
+
+.new-session-brand-name {
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: var(--fw-regular);
+  letter-spacing: -0.015em;
+}
+
+.new-session-meta {
+  font-family: var(--font-mono);
+}
+
+.new-session-context .project-picker-button {
+  border-radius: var(--db-pill-radius);
+  transition: background-color var(--dur-fast) var(--ease-native);
+}
+
+/* --------------------------------------------------------------------------
+   4. Floating Composer & Footer Controls (0.21 .chat-input-controls)
+   -------------------------------------------------------------------------- */
+.chat-composer {
+  border: 1px solid var(--border) !important;
+  border-radius: 21px !important;
+  background: var(--surface) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 1px 2px rgba(32, 33, 36, 0.05),
+    0 18px 44px -24px rgba(32, 33, 36, 0.25) !important;
+  transition:
+    border-color var(--dur-fast) var(--ease-native),
+    box-shadow var(--dur-base) var(--ease-native);
+}
+
+html.dark .chat-composer,
+[data-theme="dark"] .chat-composer {
+  background: var(--surface-elevated) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.25),
+    0 18px 44px -24px rgba(0, 0, 0, 0.65) !important;
+}
+
+.chat-composer:not([data-state="steer"]):not([data-state="bash"]):focus-within {
+  border-color: var(--accent-border) !important;
+  box-shadow:
+    0 0 0 3px var(--accent-soft),
+    0 18px 44px -24px rgba(32, 33, 36, 0.25) !important;
+}
+
+html.dark .chat-composer:not([data-state="steer"]):not([data-state="bash"]):focus-within,
+[data-theme="dark"] .chat-composer:not([data-state="steer"]):not([data-state="bash"]):focus-within {
+  box-shadow:
+    0 0 0 3px var(--accent-soft),
+    0 18px 44px -24px rgba(0, 0, 0, 0.65) !important;
+}
+
+.chat-input-controls button,
+.chat-input-controls [role="button"] {
+  border-radius: var(--db-pill-radius) !important;
+  transition:
+    background-color var(--dur-fast) var(--ease-native),
+    color var(--dur-fast) var(--ease-native);
+}
+
+/* Enlarged Antigravity card & footer bar */
+.db-agy-composer {
+  padding: 10px 10px 8px 14px !important;
+  border-radius: 22px !important;
+}
+
+.db-agy-composer .chat-composer-editor {
+  padding: 2px 4px 2px 2px;
+}
+
+.db-agy-composer .chat-input-controls {
+  padding-top: 2px;
+  gap: 4px !important;
+}
+
+.db-agy-composer .chat-input-controls button:not(.composer-send-button) {
+  height: 30px !important;
+  font-size: 12.5px !important;
+}
+
+.db-agy-composer .model-selector.is-toolbar > button {
+  padding: 0 8px 0 9px !important;
+  color: var(--text) !important;
+  font-weight: var(--fw-medium);
+}
+
+@media (min-width: 641px) {
+  .db-agy-composer .model-selector.is-toolbar > button {
+    max-width: min(220px, 100%) !important;
+  }
+}
+
+.db-agy-composer .composer-send-button {
+  width: 30px !important;
+  height: 30px !important;
+  min-width: 30px;
+  padding: 0 !important;
+  border-radius: var(--db-pill-radius) !important;
+}
+
+.db-agy-composer .composer-send-button[data-ready="true"] {
+  background: var(--text) !important;
+  color: var(--surface) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 1px 3px rgba(10, 10, 12, 0.14),
+    0 4px 10px -2px rgba(10, 10, 12, 0.12) !important;
+}
+
+.db-agy-composer .composer-send-button[data-ready="true"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 86%, var(--accent)) !important;
+  transform: translateY(-0.5px);
+}
+
+/* Antigravity elevated upward popovers (Model, Thinking, Tools/Auth) */
+.db-agy-menu {
+  border-radius: 16px !important;
+  padding: 6px !important;
+  border: 1px solid var(--border) !important;
+  background: var(--surface-elevated) !important;
+  box-shadow: var(--shadow-popover) !important;
+}
+
+.db-agy-menu button,
+.db-agy-menu [role="option"],
+.db-agy-menu .composer-menu-row {
+  border-radius: 9px !important;
+  transition: background-color var(--dur-fast) var(--ease-native);
+}
+
+.db-agy-menu input {
+  border-radius: var(--db-pill-radius) !important;
+  background: var(--surface) !important;
+  border-color: var(--border) !important;
+  padding: 5px 12px !important;
+}
+
+.db-agy-menu input:focus {
+  outline: none;
+  border-color: var(--accent-border) !important;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+@media (min-width: 641px) {
+  .chat-composer .chat-input-textarea {
+    font-size: 15px;
+    line-height: 1.58;
+  }
+  .db-agy-composer .chat-input-textarea {
+    min-height: 54px !important;
+    max-height: 240px !important;
+    padding: 4px 2px 6px;
+  }
+}
+
+.chat-scroll-to-bottom.is-visible {
+  border-color: var(--border);
+  border-radius: var(--db-pill-radius);
+  background: color-mix(in srgb, var(--surface-elevated) 92%, transparent);
+  backdrop-filter: blur(10px);
+  color: var(--text);
+  box-shadow: var(--shadow-popover);
+}
+
+/* --------------------------------------------------------------------------
+   5. Transcript, Markdown, Code & Tool Cards
+   -------------------------------------------------------------------------- */
+.markdown-body {
+  font-family: var(--font-ui-default);
+}
+
+.markdown-body :is(h1, h2, h3, h4) {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+.markdown-code-block {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--db-code-bg);
+  overflow: hidden;
+}
+
+.markdown-code-header {
+  padding: 7px 12px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--separator);
+}
+
+.markdown-code-action {
+  border-radius: var(--db-pill-radius);
+  padding: 2px 10px;
+}
+
+.markdown-table-frame {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.markdown-body blockquote {
+  border-left: 3px solid var(--accent-border);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  padding: 6px 14px;
+}
+
+/* --------------------------------------------------------------------------
+   6. Right Panel Tabs, Floating Popovers & Settings Chrome
+   -------------------------------------------------------------------------- */
+.tabbar-scroll {
+  background: var(--bg-panel) !important;
+  border-bottom: 1px solid var(--separator);
+}
+
+.tabbar-scroll [role="tab"] {
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  transition: background-color var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
+}
+
+.session-info-popover,
+.system-prompt-panel,
+.tool-definitions-panel,
+.debug-panel {
+  border-color: var(--border) !important;
+  background: var(--surface-elevated) !important;
+  box-shadow: var(--shadow-popover) !important;
+}
+
+.debug-badge,
+.debug-chip,
+.tool-definitions-item {
+  border-radius: var(--radius-sm);
+}
+
+.settings-dialog-surface {
+  background: var(--surface) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: var(--radius-xl) !important;
+  box-shadow: var(--shadow-dialog) !important;
+}
+
+.settings-section-tab,
+.config-button,
+.config-sidebar-item,
+.config-list-action-button {
+  border-radius: var(--db-pill-radius);
+}
+
+.settings-section-tab[aria-current="page"],
+.config-sidebar-item[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: var(--fw-medium);
+}
+
+.config-input,
+.settings-font-input,
+.mcp-add-input {
+  border-radius: var(--radius-sm);
+  border-color: var(--border);
+}
+
+.config-input:focus,
+.settings-font-input:focus,
+.mcp-add-input:focus {
+  outline: none;
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* Override dartbin-theme's 999px pill radius on 0.21 rectangular theme swatch cards */
+.settings-theme-options > label,
+.settings-theme-options > .settings-theme-option {
+  border-radius: var(--radius-md);
+}
+
+
+.settings-general-about {
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: var(--hairline) solid var(--separator);
+  color: var(--text-dim);
+  font-size: var(--fs-caption);
+  text-align: center;
+}
+
+.settings-general-tagline {
+  margin: 0;
+}
+
+/* Crisp DartBin Pi header typography when files sit below sessions (`stacked`) */
+.sidebar-header > .sidebar-brand {
+  font-family: var(--font-display);
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.01em;
+}
+
+
+/* Window chrome: one quiet surface, with inset controls instead of cells. */
+.db-app-toolbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: calc(var(--top-bar-height) + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) 6px 0;
+  box-sizing: border-box;
+}
+
+:is(
+  .db-app-toolbar button:not(.window-control-btn):not([role="menuitem"]):not([role="option"]):not([role="tab"]),
+  .db-file-toolbar > button
+) {
+  align-self: center;
+  min-height: 28px;
+  height: calc(var(--top-bar-height) - 8px) !important;
+  border: 0 !important;
+  border-radius: var(--radius-sm);
+}
+
+:is(
+  .db-app-toolbar button:not(.window-control-btn):not([role="menuitem"]):not([role="option"]):not([role="tab"]),
+  .db-file-toolbar > button
+):hover:not(:disabled),
+:is(
+  .db-app-toolbar button:not(.window-control-btn):not([role="menuitem"]):not([role="option"]):not([role="tab"]),
+  .db-file-toolbar > button
+)[aria-pressed="true"],
+.db-app-toolbar button:not(.window-control-btn):not([role="menuitem"]):not([role="option"]):not([role="tab"])[aria-expanded="true"] {
+  background: var(--bg-hover) !important;
+}
+
+:is(
+  .db-app-toolbar button:not(.window-control-btn):not([role="menuitem"]):not([role="option"]):not([role="tab"]),
+  .db-file-toolbar > button
+):focus-visible,
+.sidebar-header :is(button, [role="tab"]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.sidebar-header {
+  align-items: center;
+  gap: 3px;
+  padding-inline: 6px;
+}
+
+.sidebar-header,
+.sidebar-workspace-rows,
+.sidebar-archive-bar {
+  border-bottom: 0;
+}
+
+.sidebar-header :is(.sidebar-tab, .sidebar-new-button, .sidebar-search-toggle) {
+  min-width: 28px;
+  height: 28px;
+  margin-inline-start: 0;
+  border: 0;
+  border-radius: 8px;
+}
+
+.sidebar-header :is(.sidebar-search-toggle, .sidebar-new-button) {
+  max-width: 100%;
+}
+
+.sidebar-header .sidebar-search-toggle,
+.sidebar-header:is([data-fit="1"], [data-fit="2"]) .sidebar-new-button {
+  width: 28px;
+  padding: 0;
+}
+
+.sidebar-header :is(.sidebar-tab.is-selected, .sidebar-search-toggle.is-active) {
+  background: var(--bg-selected);
+}
+
+.sidebar-workspace-rows .sidebar-header-row.is-active {
+  box-shadow: none;
+}
+
+.sidebar-files-section {
+  margin-top: 4px;
+}
+
+.db-theme-effects {
+  margin-top: 12px;
+}
+
+.db-workspace-shell[data-mac-window] {
+  --top-bar-height: 48px;
+  /* AppKit places the native buttons at x=14..66, centred at y=24. */
+  --db-mac-controls-inset: 78px;
+}
+
+.db-workspace-shell[data-mac-window][data-sidebar-open] .sidebar-header,
+.db-workspace-shell[data-mac-window]:not([data-sidebar-open]) .db-app-toolbar,
+.db-workspace-shell[data-mac-window] .right-panel-full-width .db-file-toolbar {
+  padding-inline-start: var(--db-mac-controls-inset);
+}
+
+.db-workspace-shell[data-mac-window][data-sidebar-open] .sidebar-header {
+  gap: 4px;
+  padding-inline-end: 6px;
+}
+
+.db-workspace-shell[data-mac-window] .sidebar-header .sidebar-search-toggle,
+.db-workspace-shell[data-mac-window] .sidebar-header:is([data-fit="1"], [data-fit="2"]) .sidebar-new-button {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+.db-workspace-shell[data-mac-window] .sidebar-header[data-fit="2"] .sidebar-tab {
+  min-width: 26px;
+  padding-inline: 6px;
+}
+
+.db-workspace-shell[data-mac-window][data-sidebar-compact] .sidebar-header {
+  margin-top: var(--top-bar-height);
+  padding-inline-start: 6px;
+}
+
+@media (pointer: coarse) {
+  :is(
+    .db-app-toolbar button:not(.window-control-btn):not([role="menuitem"]):not([role="option"]):not([role="tab"]),
+    .db-file-toolbar > button
+  ),
+  .sidebar-header :is(.sidebar-tab, .sidebar-new-button, .sidebar-search-toggle) {
+    min-height: 44px;
+  }
+}
+
+/* Nested composer tray: wraps the working-directory/branch strip and inner
+   composer card in one soft concentric frame (25px outer around 21px inner). */
+.db-composer-shell {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border-radius: 25px;
+  background: color-mix(in srgb, var(--bg-panel) 55%, var(--bg-subtle));
+  box-shadow:
+    0 1px 2px rgba(32, 33, 36, 0.04),
+    0 18px 44px -24px rgba(32, 33, 36, 0.22);
+}
+
+html.dark .db-composer-shell,
+[data-theme="dark"] .db-composer-shell {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--bg) 52%, var(--surface));
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.24),
+    0 18px 44px -24px rgba(0, 0, 0, 0.62);
+}
+
+.db-composer-shell > .new-session-context {
+  gap: 8px;
+  margin: 0;
+  min-height: 34px;
+  padding: 2px 6px 5px;
+}
+
+.db-composer-shell .project-picker.is-inline {
+  gap: 8px;
+  font-family: var(--font-ui-default);
+  font-size: 13px;
+}
+
+.db-composer-shell .project-picker.is-inline .project-picker-button,
+.db-composer-shell .db-composer-branch-empty {
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--db-pill-radius);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-ui-default);
+  font-size: 13px;
+  font-weight: 450;
+  transition:
+    background-color var(--dur-fast) var(--ease-native),
+    color var(--dur-fast) var(--ease-native);
+}
+
+@media (min-width: 641px) {
+  .db-composer-shell .project-picker.is-inline,
+  .db-composer-shell .project-picker.is-inline .project-picker-button,
+  .db-composer-shell .db-composer-branch-empty {
+    font-size: 13.5px;
+  }
+}
+
+.db-composer-shell .project-picker.is-inline .project-picker-button.is-empty {
+  color: var(--text-dim);
+}
+
+.db-composer-shell .project-picker.is-inline .project-picker-button:hover,
+.db-composer-shell .project-picker.is-inline .project-picker-button[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.db-composer-shell .db-composer-branch-empty,
+.db-composer-shell .db-composer-branch-empty:hover {
+  background: transparent;
+  color: var(--text-dim);
+  opacity: 0.72;
+  cursor: default;
+}
+
+.db-composer-shell .project-picker-name,
+.db-composer-shell .project-picker-path,
+.db-composer-shell .project-picker-label {
+  font-family: inherit;
+  color: inherit;
+}
+
+.db-composer-shell .project-picker-leaf {
+  color: inherit;
+}
+
+.db-composer-shell .project-picker-parent {
+  color: var(--text-dim);
+}
+
+.db-composer-shell .project-picker-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  opacity: 0.85;
+}
+
+.db-composer-shell .project-picker-icon.is-linked {
+  color: var(--accent);
+  opacity: 1;
+}
+
+.db-composer-shell .project-picker-chevron {
+  width: 11px;
+  height: 11px;
+  margin-left: -1px;
+  color: var(--text-dim);
+}
+
+.db-composer-shell .project-picker-button:hover .project-picker-icon:not(.is-linked),
+.db-composer-shell .project-picker-button[aria-expanded="true"] .project-picker-icon:not(.is-linked),
+.db-composer-shell .project-picker-button:hover .project-picker-chevron,
+.db-composer-shell .project-picker-button[aria-expanded="true"] .project-picker-chevron {
+  color: var(--text);
+  opacity: 1;
+}
+
+.db-composer-shell > .chat-composer {
+  border-color: color-mix(in srgb, var(--border) 82%, transparent) !important;
+  box-shadow: 0 1px 2px rgba(32, 33, 36, 0.04) !important;
+}
+
+html.dark .db-composer-shell > .chat-composer,
+[data-theme="dark"] .db-composer-shell > .chat-composer {
+  border-color: rgba(255, 255, 255, 0.09) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.22) !important;
+}
+
+.db-composer-shell > .chat-composer:not([data-state="steer"]):not([data-state="bash"]):focus-within {
+  border-color: color-mix(in srgb, var(--border) 95%, transparent) !important;
+  box-shadow: 0 1px 2px rgba(32, 33, 36, 0.05) !important;
+}
+
+html.dark .db-composer-shell > .chat-composer:not([data-state="steer"]):not([data-state="bash"]):focus-within,
+[data-theme="dark"] .db-composer-shell > .chat-composer:not([data-state="steer"]):not([data-state="bash"]):focus-within {
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.28) !important;
+}
+
+@media (max-width: 640px) {
+  html[data-keyboard-open] .db-composer-shell {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   7. Media-Kit Left Sidebar Makeover (Workspace cards, soft-blue active pills,
+      folder badges, ChatsSection & bottom footer capsule)
+   -------------------------------------------------------------------------- */
+.sidebar-header {
+  gap: 4px;
+  padding-inline: 8px;
+}
+
+.sidebar-header > .sidebar-brand {
+  margin-left: 2px;
+  padding: 2px 3px;
+  font-size: 13.5px;
+}
+
+.sidebar-header[data-fit="2"] > .sidebar-brand:not(.is-version) {
+  font-size: 13px;
+}
+
+.sidebar-tabs-list {
+  gap: 2px;
+  margin-block: 6px;
+  padding: 2px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--bg-subtle) 88%, transparent);
+  border: 1px solid var(--separator);
+}
+
+.sidebar-header .sidebar-tabs-list .sidebar-tab {
+  height: 26px;
+  padding: 0 9px;
+  border: 0 !important;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.sidebar-header .sidebar-tabs-list .sidebar-tab.is-selected {
+  background: var(--surface) !important;
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+/* Topbar "+ 新建" removed: pure chats use Workspace -> 对话, project chats use per-project "+" / Cmd+N */
+.sidebar-header .sidebar-new-button {
+  display: none !important;
+}
+
+/* Workspace navigation group ("工作区") */
+.sidebar-workspace-rows {
+  gap: 3px;
+  padding: 8px 8px 10px;
+  border-bottom: 1px solid var(--separator) !important;
+}
+
+.sidebar-workspace-rows::before {
+  content: "WORKSPACE";
+  display: block;
+  padding: 2px 8px 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--text-dim);
+  user-select: none;
+}
+
+html[lang^="zh"] .sidebar-workspace-rows::before {
+  content: "工作区";
+  letter-spacing: 0.03em;
+}
+
+html[lang^="ko"] .sidebar-workspace-rows::before {
+  content: "워크스페이스";
+}
+
+.sidebar-workspace-rows .sidebar-header-row {
+  height: 33px;
+  padding: 0 10px;
+  gap: 9px;
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.sidebar-workspace-rows .sidebar-header-row > svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  transition: transform 0.14s ease, color 0.14s ease;
+}
+
+/* Subtle semantic icon accents matching media-kit palette */
+.sidebar-workspace-rows .sidebar-chats-row > svg {
+  color: var(--accent);
+}
+
+.sidebar-workspace-rows .sidebar-tasks-row > svg {
+  color: #0d9488;
+}
+
+html.dark .sidebar-workspace-rows .sidebar-tasks-row > svg,
+[data-theme="dark"] .sidebar-workspace-rows .sidebar-tasks-row > svg {
+  color: #2dd4bf;
+}
+
+.sidebar-workspace-rows .sidebar-scheduled-row:not(.sidebar-chats-row):not(.sidebar-tasks-row):not(.sidebar-artifacts-row) > svg {
+  color: #d97706;
+}
+
+html.dark .sidebar-workspace-rows .sidebar-scheduled-row:not(.sidebar-chats-row):not(.sidebar-tasks-row):not(.sidebar-artifacts-row) > svg,
+[data-theme="dark"] .sidebar-workspace-rows .sidebar-scheduled-row:not(.sidebar-chats-row):not(.sidebar-tasks-row):not(.sidebar-artifacts-row) > svg {
+  color: #fbbf24;
+}
+
+.sidebar-workspace-rows .sidebar-artifacts-row > svg {
+  color: #7c3aed;
+}
+
+html.dark .sidebar-workspace-rows .sidebar-artifacts-row > svg,
+[data-theme="dark"] .sidebar-workspace-rows .sidebar-artifacts-row > svg {
+  color: #a78bfa;
+}
+
+.sidebar-workspace-rows .sidebar-header-row:hover {
+  background: color-mix(in srgb, var(--surface) 65%, var(--bg-hover));
+  color: var(--text);
+}
+
+.sidebar-workspace-rows .sidebar-header-row.is-active {
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface)) !important;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent),
+    0 1px 2px rgba(15, 23, 42, 0.04) !important;
+  color: var(--accent) !important;
+  font-weight: 600;
+}
+
+.sidebar-workspace-rows .sidebar-header-row.is-active > svg {
+  color: var(--accent) !important;
+}
+
+/* Non-project ChatsSection cards */
+.db-chats-section {
+  margin: 8px 8px 4px;
+  flex-shrink: 0;
+}
+
+.db-chats-section-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 8px;
+  background: none;
+  border: none;
+  border-radius: 7px;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  transition: color 0.14s ease, background-color 0.14s ease;
+}
+
+.db-chats-section-header:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.db-chats-chevron {
+  transition: transform 120ms ease;
+  color: var(--text-dim);
+}
+
+.db-chats-chevron.is-collapsed {
+  transform: rotate(-90deg);
+}
+
+.db-chats-count {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-subtle) 85%, transparent);
+  color: var(--text-dim);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.db-chats-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+}
+
+.db-chats-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 10px;
+  transition: background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.db-chats-row:hover {
+  background: var(--bg-hover);
+}
+
+.db-chats-row.is-selected {
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent),
+    0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.db-chats-row-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  height: 31px;
+  padding: 0 8px 0 10px;
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.db-chats-row.is-selected .db-chats-row-main {
+  color: color-mix(in srgb, var(--accent) 88%, var(--text));
+  font-weight: 600;
+}
+
+.db-chats-glyph {
+  font-size: 11px;
+  line-height: 1;
+  color: color-mix(in srgb, var(--accent) 68%, var(--text-dim));
+  flex-shrink: 0;
+}
+
+.db-chats-running-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.db-chats-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-chats-time {
+  color: var(--text-dim);
+  font-size: 10.5px;
+  font-weight: 400;
+  flex-shrink: 0;
+}
+
+.db-chats-more-btn {
+  flex-shrink: 0;
+  padding: 3px 6px;
+  margin-right: 3px;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.db-chats-more-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.db-chats-menu-heading {
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.db-chats-menu-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-chats-menu-note {
+  font-size: 10px;
+  color: var(--text-dim);
+  margin-left: 6px;
+}
+
+/* Project folder headers & active session pills in SessionTree */
+.session-tree-scroll {
+  --session-tree-inset-left: 8px;
+  --session-tree-inset-right: max(2px, calc(8px - var(--session-tree-scrollbar, 0px)));
+  padding-top: 4px;
+}
+
+.session-tree-group {
+  border-radius: 9px;
+}
+
+.session-tree-group-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.session-tree-group.is-current .session-tree-group-name,
+.session-tree-group:hover .session-tree-group-name {
+  color: var(--text);
+}
+
+/* Warm golden folder glyph before every project group name (media-kit style) */
+.session-tree-group-name::before {
+  content: "";
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 13px 13px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23f59e0b' fill-opacity='0.24' stroke='%23d97706' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z'/%3E%3C/svg%3E");
+}
+
+html.dark .session-tree-group-name::before,
+[data-theme="dark"] .session-tree-group-name::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fbbf24' fill-opacity='0.2' stroke='%23fbbf24' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z'/%3E%3C/svg%3E");
+}
+
+.session-tree-session {
+  border-radius: 10px;
+}
+
+.session-tree-session.is-selected {
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface)) !important;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent),
+    0 1px 2px rgba(15, 23, 42, 0.04) !important;
+}
+
+.session-tree-session.is-selected:not(.is-confirming)::before {
+  top: 7px;
+  bottom: 7px;
+  left: 3px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.session-tree-session.is-selected .session-tree-title {
+  color: color-mix(in srgb, var(--accent) 85%, var(--text));
+  font-weight: 600;
+}
+
+.session-tree-branch {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-subtle) 90%, transparent);
+  border: 1px solid var(--separator);
+  font-size: 10.5px;
+}
+
+.sidebar-files-section {
+  margin-top: 4px;
+  padding-top: 2px;
+  border-top: 1px solid var(--separator);
+}
+
+/* Bottom sidebar footer capsule (Models · Skills · Settings) */
+.db-sidebar-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  flex-shrink: 0;
+  margin: 6px 8px 10px;
+  padding: 3px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 76%, var(--bg-subtle));
+  border: 1px solid var(--separator);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+html.dark .db-sidebar-footer,
+[data-theme="dark"] .db-sidebar-footer {
+  background: color-mix(in srgb, var(--surface) 84%, var(--bg));
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+.db-sidebar-footer-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 6px;
+  background: transparent;
+  border: none;
+  border-radius: 9px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease-native),
+    color var(--dur-fast) var(--ease-native);
+}
+
+.db-sidebar-footer-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--accent);
+}
+
+.db-sidebar-footer-btn:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+
+/* "项目与会话 / PROJECTS" subtle section header right above SessionTree */
+.sidebar-sessions-view:not(.sidebar-archive-view):not(:has(> .db-chats-section))::before,
+.db-chats-section::after {
+  content: "PROJECTS";
+  display: block;
+  flex-shrink: 0;
+  padding: 6px 16px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--text-dim);
+  user-select: none;
+}
+
+.db-chats-section::after {
+  padding-inline: 8px;
+  margin-top: 4px;
+}
+
+html[lang^="zh"] .sidebar-sessions-view:not(.sidebar-archive-view):not(:has(> .db-chats-section))::before,
+html[lang^="zh"] .db-chats-section::after {
+  content: "项目与会话";
+  letter-spacing: 0.03em;
+}
+
+html[lang^="ko"] .sidebar-sessions-view:not(.sidebar-archive-view):not(:has(> .db-chats-section))::before,
+html[lang^="ko"] .db-chats-section::after {
+  content: "프로젝트";
+}
+
+/* --------------------------------------------------------------------------
+   9. v0.1.1 Phase 2: Image Compression Pill & Global Session Search (⌘⇧F)
+   -------------------------------------------------------------------------- */
+.db-image-compress-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  user-select: none;
+  animation: db-compress-pill-in 160ms var(--ease-native) both;
+}
+
+@keyframes db-compress-pill-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.db-global-search-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1250;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 11vh 16px 24px;
+  background: rgba(15, 23, 42, 0.34);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  animation: db-search-fade-in 120ms ease-out both;
+}
+
+html.dark .db-global-search-backdrop,
+[data-theme="dark"] .db-global-search-backdrop {
+  background: rgba(2, 6, 23, 0.58);
+}
+
+@keyframes db-search-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.db-global-search-modal {
+  width: min(680px, 100%);
+  max-height: min(560px, 76vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-elevated, var(--surface));
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow:
+    0 22px 54px rgba(15, 23, 42, 0.22),
+    0 4px 14px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+  animation: db-search-pop-in 140ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+html.dark .db-global-search-modal,
+[data-theme="dark"] .db-global-search-modal {
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.54),
+    0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+@keyframes db-search-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.db-global-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--separator);
+  background: color-mix(in srgb, var(--surface) 92%, var(--bg-panel));
+}
+
+.db-global-search-icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.db-global-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-ui-default);
+  font-size: 14.5px;
+  line-height: 1.4;
+}
+
+.db-global-search-input::placeholder {
+  color: var(--text-dim);
+}
+
+.db-global-search-clear {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.db-global-search-clear:hover {
+  color: var(--text);
+}
+
+.db-global-search-kbd {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-dim);
+  font-family: var(--font-ui-default);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.db-global-search-subhead {
+  padding: 7px 16px 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-dim);
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
+.db-global-search-list {
+  flex: 1;
+  min-height: 120px;
+  overflow-y: auto;
+  padding: 4px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.db-global-search-empty {
+  padding: 36px 20px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.db-global-search-row {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 9px 11px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 90ms ease,
+    border-color 90ms ease;
+}
+
+.db-global-search-row.is-active,
+.db-global-search-row:hover {
+  background: var(--bg-selected);
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.db-global-search-row-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.db-global-search-project {
+  flex-shrink: 0;
+  max-width: 160px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-panel));
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.db-global-search-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.db-global-search-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.db-global-search-time {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.db-global-search-snippet {
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.db-global-search-mark {
+  padding: 0 3px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.db-global-search-footer {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--separator);
+  background: color-mix(in srgb, var(--bg-panel) 72%, var(--surface));
+  color: var(--text-dim);
+  font-size: 11.5px;
+  user-select: none;
+}
+
+/* --------------------------------------------------------------------------
+   10. Official Featured Basic Plugin: Magpie Smart Router Panel
+   -------------------------------------------------------------------------- */
+.db-magpie-ver-chip {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-panel));
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.db-magpie-update-pill {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.db-magpie-featured-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-md, 12px);
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+
+.db-magpie-featured-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.db-magpie-featured-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.db-magpie-featured-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.db-magpie-featured-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.db-magpie-check-pills,
+.db-magpie-route-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.db-magpie-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.db-magpie-pill.is-ok {
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--border));
+  color: var(--text);
+}
+
+.db-magpie-route-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.db-magpie-route-chip.is-default {
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* --------------------------------------------------------------------------
+   11. v0.1.1 Phase 3: Dev Build Isolation Badge & Deep Link Command Row
+   -------------------------------------------------------------------------- */
+html[data-dartbin-dev="true"] .sidebar-brand::after {
+  content: "DEV";
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-inline-start: 6px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, #f59e0b 16%, var(--surface));
+  border: 1px solid color-mix(in srgb, #f59e0b 38%, var(--border));
+  color: #d97706;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.04em;
+  vertical-align: middle;
+}
+
+html.dark[data-dartbin-dev="true"] .sidebar-brand::after {
+  color: #fbbf24;
+}
+
+.db-deeplink-cmd {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text);
+  user-select: all;
+}
+
+.settings-update-components-card {
+  margin-top: 10px;
+}
+
+.settings-update-component-arrow {
+  margin: 0 5px;
+  color: var(--text-dim);
+}
+
+.settings-update-component-meta {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.settings-update-component-meta.is-ok {
+  color: var(--text-dim);
+}

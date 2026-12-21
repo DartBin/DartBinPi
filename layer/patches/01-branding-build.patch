@@ -1,0 +1,395 @@
+diff --git a/app/api/app-update/route.ts b/app/api/app-update/route.ts
+index 87bf5eee..294f4a96 100644
+--- a/app/api/app-update/route.ts
++++ b/app/api/app-update/route.ts
+@@ -36,7 +36,7 @@ async function fetchLatestVersion(): Promise<AppUpdateResponse> {
+ 
+ const loadUpdateStatus = createRefreshingCache("pi-web:app-update", CACHE_TTL_MS, fetchLatestVersion);
+ 
+-export async function GET() {
++export async function GET(request: Request) {
+   if (SKIP_VERSION_CHECK) {
+     return NextResponse.json({
+       currentVersion: CURRENT_VERSION,
+@@ -45,8 +45,9 @@ export async function GET() {
+       releaseUrl: "",
+     } satisfies AppUpdateResponse);
+   }
++  const forceRefresh = new URL(request.url).searchParams.get("refresh") === "1";
+   try {
+-    return NextResponse.json(await loadUpdateStatus());
++    return NextResponse.json(forceRefresh ? await fetchLatestVersion() : await loadUpdateStatus());
+   } catch (error) {
+     return NextResponse.json(
+       { error: errorMessage(error) },
+diff --git a/app/layout.tsx b/app/layout.tsx
+index ebf92a44..56ec475f 100644
+--- a/app/layout.tsx
++++ b/app/layout.tsx
+@@ -1,6 +1,7 @@
+ import type { Metadata, Viewport } from "next";
+-import { Noto_Sans_Mono } from "next/font/google";
++import localFont from "next/font/local";
+ import { PwaRegistration } from "@/components/PwaRegistration";
++import { PRODUCT_NAME } from "@/lib/branding";
+ import { THEME_INIT_SCRIPT } from "@/lib/theme";
+ import "katex/dist/katex.min.css";
+ import "./globals.css";
+@@ -10,28 +11,32 @@ import "./sidebar-menu.css";
+ import "./debug-panel.css";
+ import "./system-panels.css";
+ import "./session-info.css";
++// DartBin layer - ours, imported last so tokens and UI polish sit cleanly on top of pi-web.
++import "./dartbin-theme.css";
++import "./dartbin-beautify.css";
+ 
+-const notoSansMono = Noto_Sans_Mono({
+-  subsets: ["latin", "cyrillic"],
++const notoSansMono = localFont({
++  src: "./fonts/noto-sans-mono.ttf",
++  weight: "100 900",
+   variable: "--font-noto-mono",
+   display: "swap",
+ });
+ 
+ export const metadata: Metadata = {
+-  title: "Pi Web",
+-  description: "Pi Web interface for the pi coding agent",
+-  applicationName: "Pi Web",
++  title: PRODUCT_NAME,
++  description: `${PRODUCT_NAME} interface for the pi coding agent`,
++  applicationName: PRODUCT_NAME,
+   icons: {
+     icon: [
+       {
+-        url: "/icons/icon-192.png",
++        url: "/icons/dartbin/icon-192.png",
+         sizes: "192x192",
+         type: "image/png",
+       },
+     ],
+     apple: [
+       {
+-        url: "/icons/apple-touch-icon.png",
++        url: "/icons/dartbin/apple-touch-icon.png",
+         sizes: "180x180",
+         type: "image/png",
+       },
+@@ -40,7 +45,7 @@ export const metadata: Metadata = {
+   appleWebApp: {
+     capable: true,
+     statusBarStyle: "black-translucent",
+-    title: "Pi Web",
++    title: PRODUCT_NAME,
+   },
+   formatDetection: {
+     telephone: false,
+diff --git a/app/login/page.tsx b/app/login/page.tsx
+index 2006cadc..51c32e9f 100644
+--- a/app/login/page.tsx
++++ b/app/login/page.tsx
+@@ -4,6 +4,7 @@ import Image from "next/image";
+ import { useState, type FormEvent } from "react";
+ import { EyeIcon, EyeOffIcon } from "@/components/PasswordIcons";
+ import { I18nProvider, useI18n } from "@/hooks/useI18n";
++import { PRODUCT_NAME } from "@/lib/branding";
+ import { safeLoginDestination } from "@/lib/login-destination";
+ 
+ function safeDestination(): string {
+@@ -53,9 +54,9 @@ function LoginForm() {
+     <main className="web-login-page">
+       <div className="web-login-shell">
+         <header className="web-login-brand">
+-          <Image src="/icons/icon-192.png" width={52} height={52} alt="" priority />
++          <Image src="/icons/dartbin/icon-192.png" width={52} height={52} alt="" priority />
+           <div>
+-            <h1>Pi Web</h1>
++            <h1>{PRODUCT_NAME}</h1>
+             <p>{t("auth.prompt")}</p>
+           </div>
+         </header>
+diff --git a/app/manifest.test.mjs b/app/manifest.test.mjs
+index 5040e016..7505e56d 100644
+--- a/app/manifest.test.mjs
++++ b/app/manifest.test.mjs
+@@ -18,14 +18,14 @@ test("manifest route reads the app name at runtime without changing other metada
+     assert.equal(dynamic, "force-dynamic");
+     delete process.env.PI_WEB_APP_NAME;
+     const defaults = await getManifest();
+-    assert.equal(defaults.name, "Pi Web");
+-    assert.equal(defaults.short_name, "Pi Web");
++    assert.equal(defaults.name, "DartBin Pi");
++    assert.equal(defaults.short_name, "DartBin Pi");
+ 
+     // Reuse the same imported function: the environment must not be captured
+     // at module load time (or baked into a statically generated manifest).
+     for (const [value, expected] of [
+-      ["", "Pi Web"],
+-      [" \t\n ", "Pi Web"],
++      ["", "DartBin Pi"],
++      [" \t\n ", "DartBin Pi"],
+       ["Work Pi", "Work Pi"],
+       ["  工作 Pi 🚀 \n", "工作 Pi 🚀"],
+       ["Another Pi", "Another Pi"],
+diff --git a/app/manifest.webmanifest/route.ts b/app/manifest.webmanifest/route.ts
+index 58f8888d..7e25f92a 100644
+--- a/app/manifest.webmanifest/route.ts
++++ b/app/manifest.webmanifest/route.ts
+@@ -1,9 +1,10 @@
+ import type { MetadataRoute } from "next";
++import { PRODUCT_NAME } from "../../lib/branding";
+ 
+ export const dynamic = "force-dynamic";
+ 
+ export function GET() {
+-  const appName = process.env.PI_WEB_APP_NAME?.trim() || "Pi Web";
++  const appName = process.env.PI_WEB_APP_NAME?.trim() || PRODUCT_NAME;
+   const manifest: MetadataRoute.Manifest = {
+     id: "/",
+     name: appName,
+@@ -18,13 +19,13 @@ export function GET() {
+     lang: "en",
+     icons: [
+       {
+-        src: "/icons/icon-192.png",
++        src: "/icons/dartbin/icon-192.png",
+         sizes: "192x192",
+         type: "image/png",
+         purpose: "any",
+       },
+       {
+-        src: "/icons/icon-512.png",
++        src: "/icons/dartbin/icon-512.png",
+         sizes: "512x512",
+         type: "image/png",
+         purpose: "any",
+diff --git a/components/MessageView.tsx b/components/MessageView.tsx
+index 70b6f7d9..0158c03e 100644
+--- a/components/MessageView.tsx
++++ b/components/MessageView.tsx
+@@ -32,6 +32,7 @@ import type { SubagentToolDetails } from "@/lib/subagent-extension";
+ import { CODEMODE_TOOL_NAME, codemodeCalls, codemodeScript, codemodeScriptPreview, stripCodemodeHeader } from "@/lib/codemode-view";
+ import { CodemodeCallList } from "./CodemodeToolView";
+ import { PluginToolCard } from "./PluginToolCard";
++import { SavedFileCard, isSavedFileInfo } from "./SavedFileCard";
+ import { useWebCardForCall } from "./web-card-context";
+ import type { WebCardTool } from "@/lib/web-card-shell";
+ import { toolFieldsOfInput, toolInputPreview, type ToolField } from "@/lib/tool-fields";
+@@ -1217,6 +1218,7 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
+   const isError = (result?.isError ?? false)
+     || (isApplyPatchToolName(block.toolName) && applyPatchResultHasFailures(result?.details));
+   const subagent = isSubagentToolDetails(result?.details) ? result.details : null;
++  const savedFile = block.toolName === "save_to_downloads" && !isError && isSavedFileInfo(result?.details) ? result.details : null;
+   const imageUnsupportedBy = readImageUnsupportedModel(block.toolName, result?.details);
+   const codemodeCallCount = codemode ? codemode.calls.length + codemode.omitted : 0;
+   const showWebCard = webCard !== null && !webCardFailed && !isStreamingInput;
+@@ -1229,14 +1231,9 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
+ 
+   return (
+     <div
++      className="db-tool-call"
++      data-status={isError ? "error" : pending ? "pending" : "ok"}
+       data-tool-state={isError ? "error" : pending ? "pending" : "done"}
+-      style={{
+-        borderRadius: 7,
+-        overflow: "hidden",
+-        fontSize: 12,
+-        border: isError ? "1px solid rgba(248,113,113,0.45)" : pending ? "1px solid var(--border)" : "1px solid rgba(34,197,94,0.25)",
+-        background: isError ? "rgba(248,113,113,0.05)" : pending ? "var(--bg-subtle)" : "rgba(34,197,94,0.04)",
+-      }}
+     >
+       {/* ── Tool call header ── */}
+       <div style={{ display: "flex", alignItems: "stretch", minWidth: 0 }}>
+@@ -1357,6 +1354,9 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
+       {/* ── Result images — always visible, independent of the collapsed details ── */}
+       {resultImages.length > 0 && <ResultImages images={resultImages} isError={isError} />}
+ 
++      {/* ── A file the chat saved to Downloads — always visible ── */}
++      {savedFile && <SavedFileCard file={savedFile} />}
++
+       {/* ── The model saw a placeholder for the image above: shown collapsed too, as pi's TUI does ── */}
+       {imageUnsupportedBy && (
+         <div
+diff --git a/components/PwaRegistration.tsx b/components/PwaRegistration.tsx
+index d5c6af9e..bd862a8e 100644
+--- a/components/PwaRegistration.tsx
++++ b/components/PwaRegistration.tsx
+@@ -16,7 +16,7 @@ export function PwaRegistration() {
+         scope: "/",
+         updateViaCache: "none",
+       }).catch((error: unknown) => {
+-        console.error("Failed to register the Pi Web service worker:", error);
++        console.error("Failed to register the DartBin Pi service worker:", error);
+       });
+     };
+ 
+diff --git a/lib/favicon-badge.ts b/lib/favicon-badge.ts
+index 22baa790..09bd286b 100644
+--- a/lib/favicon-badge.ts
++++ b/lib/favicon-badge.ts
+@@ -13,7 +13,7 @@ export interface FaviconBadge {
+   count: number;
+ }
+ 
+-export const FAVICON_BASE_ICON_URL = "/icons/icon-192.png";
++export const FAVICON_BASE_ICON_URL = "/icons/dartbin/icon-192.png";
+ export const FAVICON_BADGE_MAX_COUNT = 99;
+ 
+ export const FAVICON_BADGE_COLORS = {
+diff --git a/lib/i18n/registry.ts b/lib/i18n/registry.ts
+index e48e0a42..62f74058 100644
+--- a/lib/i18n/registry.ts
++++ b/lib/i18n/registry.ts
+@@ -3,9 +3,15 @@ import { zhCNLocale } from "./messages/zh-CN";
+ import { zhTWLocale } from "./messages/zh-TW";
+ import { koLocale } from "./messages/ko";
+ import { ruLocale } from "./messages/ru";
++import { brandProductMessages, forkMessagesFor } from "../dartbin/fork-locale";
+ import type { Locale, LocalePlugin } from "./types";
+ 
+-const localePlugins: LocalePlugin[] = [enLocale, zhCNLocale, zhTWLocale, koLocale, ruLocale];
++// The fork's strings and product brand ride over each built-in locale, so the
++// upstream dictionaries stay untouched (lib/dartbin/fork-locale.ts).
++const localePlugins: LocalePlugin[] = [enLocale, zhCNLocale, zhTWLocale, koLocale, ruLocale].map((plugin) => ({
++  ...plugin,
++  messages: { ...brandProductMessages(plugin.messages), ...forkMessagesFor(plugin.id) },
++}));
+ 
+ /**
+  * 根据标识获取已注册的语言包。
+diff --git a/lib/i18n/types.ts b/lib/i18n/types.ts
+index 741a9e95..65eec02e 100644
+--- a/lib/i18n/types.ts
++++ b/lib/i18n/types.ts
+@@ -1,10 +1,11 @@
+ import type { enMessages } from "./messages/en";
++import type { ForkMessageKey } from "../dartbin/fork-locale";
+ 
+ /** 内置的可用界面语言。 */
+ export type Locale = "en" | "zh-CN" | "zh-TW" | "ko" | "ru";
+ 
+-/** A message key: one of the English pack's, which every locale pack has too. */
+-export type MessageKey = keyof typeof enMessages;
++/** A message key: one of the English pack's, which every locale pack has too, or one the fork layer adds. */
++export type MessageKey = keyof typeof enMessages | ForkMessageKey;
+ 
+ /** 翻译字符串使用的简单插值参数。 */
+ export type TranslationParams = Record<string, string | number>;
+@@ -16,7 +17,7 @@ export interface LocalePlugin {
+   /** 用于语言选择菜单的显示名称。 */
+   label: string;
+   /** 以稳定 key 索引的翻译消息。 */
+-  messages: Record<MessageKey, string>;
++  messages: Record<string, string>;
+ }
+ 
+ /** A `t()` function: a message key and its interpolation params to the text in the current locale. */
+diff --git a/next.config.ts b/next.config.ts
+index 566fcb02..ff5db347 100644
+--- a/next.config.ts
++++ b/next.config.ts
+@@ -4,6 +4,8 @@ import { dirname, join } from "path";
+ import { fileURLToPath } from "url";
+ 
+ const configDir = dirname(fileURLToPath(import.meta.url));
++// Desktop packaging builds an isolated standalone tree; see scripts/prepare-desktop.mjs.
++const isDesktopBuild = process.env.PI_WEB_DESKTOP_BUILD === "1";
+ const { version } = JSON.parse(readFileSync(join(configDir, "package.json"), "utf8")) as { version: string };
+ let piVersion = "unknown";
+ try {
+@@ -17,6 +19,12 @@ try {
+ const gfmAutolinkEmailLoader = join(configDir, "lib/gfm-autolink-email-loader.cjs");
+ 
+ const nextConfig: NextConfig = {
++  ...(isDesktopBuild
++    ? { output: "standalone" as const, distDir: ".next-desktop" }
++    : {}),
++  // The dev-mode "N" badge sits where Settings lives (bottom-left) and reads
++  // as part of the product. Errors still surface in the terminal.
++  devIndicators: false,
+   outputFileTracingRoot: configDir,
+   experimental: {
+     // proxy.ts matches /api/:path*, and Next buffers the request body whenever
+diff --git a/public/offline.html b/public/offline.html
+index 0dac4b22..da4d6121 100644
+--- a/public/offline.html
++++ b/public/offline.html
+@@ -4,7 +4,7 @@
+     <meta charset="utf-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+     <meta name="theme-color" content="#1a1a1a" />
+-    <title>Pi Web is offline</title>
++    <title>DartBin Pi is offline</title>
+     <style>
+       :root {
+         color-scheme: dark;
+@@ -74,9 +74,9 @@
+   </head>
+   <body>
+     <main>
+-      <img src="/icons/icon-192.png" alt="" />
+-      <h1>Pi Web is offline</h1>
+-      <p>Reconnect to the local Pi Web server, then try again.</p>
++      <img src="/icons/dartbin/icon-192.png" alt="" />
++      <h1>DartBin Pi is offline</h1>
++      <p>Reconnect to the local DartBin Pi server, then try again.</p>
+       <button type="button" onclick="location.reload()">Try again</button>
+     </main>
+   </body>
+diff --git a/public/sw.js b/public/sw.js
+index 1c5c3a26..9b77d4bc 100644
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -4,9 +4,9 @@ const STATIC_CACHE = `${CACHE_PREFIX}-static-${CACHE_VERSION}`;
+ const OFFLINE_URL = "/offline.html";
+ const PRECACHE_URLS = [
+   OFFLINE_URL,
+-  "/icons/icon-192.png",
+-  "/icons/icon-512.png",
+-  "/icons/apple-touch-icon.png",
++  "/icons/dartbin/icon-192.png",
++  "/icons/dartbin/icon-512.png",
++  "/icons/dartbin/apple-touch-icon.png",
+ ];
+ // A reachable port backed by a dead upstream accepts the connection and then
+ // never answers: fetch() neither resolves nor rejects, so the navigation hangs
+diff --git a/public/sw.test.mjs b/public/sw.test.mjs
+index 174f684c..0c2d7458 100644
+--- a/public/sw.test.mjs
++++ b/public/sw.test.mjs
+@@ -243,9 +243,9 @@ test("install precaches offline assets but not the runtime manifest", async () =
+ 
+   assert.deepEqual(precached, [
+     "/offline.html",
+-    "/icons/icon-192.png",
+-    "/icons/icon-512.png",
+-    "/icons/apple-touch-icon.png",
++    "/icons/dartbin/icon-192.png",
++    "/icons/dartbin/icon-512.png",
++    "/icons/dartbin/apple-touch-icon.png",
+   ]);
+   assert.equal(skipped, true);
+ });
+diff --git a/tsconfig.json b/tsconfig.json
+index d9eba3f8..4d229ad3 100644
+--- a/tsconfig.json
++++ b/tsconfig.json
+@@ -9,6 +9,7 @@
+     "skipLibCheck": true,
+     "strict": true,
+     "noEmit": true,
++    "allowImportingTsExtensions": true,
+     "esModuleInterop": true,
+     "module": "esnext",
+     "moduleResolution": "bundler",
+@@ -33,7 +34,9 @@
+     "**/*.ts",
+     "**/*.tsx",
+     ".next/types/**/*.ts",
+-    ".next/dev/types/**/*.ts"
++    ".next/dev/types/**/*.ts",
++    ".next-desktop/types/**/*.ts",
++    ".next-desktop/dev/types/**/*.ts"
+   ],
+   "exclude": [
+     "node_modules",

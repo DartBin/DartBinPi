@@ -1,0 +1,1516 @@
+diff --git a/components/AppShell.tsx b/components/AppShell.tsx
+index a5b25de9..bbda6870 100644
+--- a/components/AppShell.tsx
++++ b/components/AppShell.tsx
+@@ -6,9 +6,26 @@ import dynamic from "next/dynamic";
+ import { useRouter, useSearchParams } from "next/navigation";
+ import { useGlobalKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
+ import { OpenSessionContext } from "./open-session-context";
++import { WindowControls, useDesktopChrome, useWindowDrag } from "./desktop";
+ import { SessionSidebar, type SelectSessionOptions, type SessionSidebarControl } from "./SessionSidebar";
+ import { sessionRowTitle } from "./SessionTree";
+ import { ChatWindow } from "./ChatWindow";
++import { DomContextMenuHost } from "./DomContextMenuHost";
++import { UpdateModal } from "./dartbin/UpdateModal";
++import { SessionSearchModal } from "./dartbin/SessionSearchModal";
++import { useStartupModelRefreshSync } from "./dartbin/ModelRefreshControls";
++import { useNativeAppMenu } from "@/hooks/useNativeAppMenu";
++import { requestOpenGlobalSessionSearch } from "@/lib/dartbin/session-search-shortcut";
++import { useDartBinDeepLink, type DartBinDeepLinkTarget } from "@/lib/dartbin/deep-link";
++import {
++  deliverSystemTaskNotification,
++  formatTaskOutcomeNotification,
++  isAppWindowBackgrounded as shouldShowBrowserNotification,
++  probeSessionLatestError,
++} from "@/lib/dartbin/task-notifications";
++import { ScheduledView } from "./scheduled/ScheduledView";
++import { TasksView } from "./tasks/TasksView";
++import { ArtifactsView } from "./artifacts/ArtifactsView";
+ import { EMPTY_CHAT_TOOLBAR_STATE, type ChatToolbarFeed } from "@/lib/chat-toolbar-feed";
+ import { NewSessionContextBar, type NewSessionContextControl } from "./NewSessionContextBar";
+ import { GetStarted } from "./GetStarted";
+@@ -22,6 +39,9 @@ import { isAudioPath, isVideoPath } from "@/lib/file-types";
+ import { dropDeletedFileTabs, movedFilePath, openFileTab, retargetFileTabId, retargetFileTabs, saveFileViewerState, saveParkedFileViewerState, switchFileWorkspace, updateKeptFileTabIds, type ParkedFileWorkspace } from "./file-tab-state";
+ import { dropFileDrafts, endFileDraft, hasUnsavedFileDraft, moveFileDrafts } from "@/lib/file-drafts";
+ import { SettingsSectionIcon } from "./SettingsSectionIcon";
++import { ArtifactPanel } from "./ArtifactPanel";
++import { artifactPanelTab, artifactTabId, artifactTabsForSession, upsertArtifactTab, type ArtifactTab } from "./artifact-tabs";
++import { setArtifactOpener, useArtifactTitles } from "@/lib/artifact-store";
+ import type { ProjectTrustFailure } from "./ProjectTrustDialog";
+ import { BranchNavigator, hasSessionBranches } from "./BranchNavigator";
+ import { AgentMiniStrip } from "./AgentMiniStrip";
+@@ -31,6 +51,7 @@ import { SessionChatPanel } from "./SessionChatPanel";
+ import { newTerminalTab, nextTerminalNumber, restoreTerminalTabs, terminalTabLabel, TERMINAL_TABS_KEY, type TerminalTab } from "./terminal-tab-state";
+ import { appendSideTab, restoreSideTabs, sideTabsKey } from "./side-tab-state";
+ import { useTheme } from "@/hooks/useTheme";
++import { PRODUCT_NAME } from "@/lib/branding";
+ import { useFontPreferences } from "@/hooks/useFontPreferences";
+ import { useI18n } from "@/hooks/useI18n";
+ import { useIsMobile, useIsNarrowMobile } from "@/hooks/useIsMobile";
+@@ -43,8 +64,6 @@ import { getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
+ import { buildAtMentionText, buildAtMentionsText, buildFileLineMentionText } from "@/lib/file-fuzzy";
+ import {
+   claimExtensionAttentionNotification,
+-  shouldShowBrowserNotification,
+-  showBrowserNotification,
+ } from "@/lib/browser-notifications";
+ import { setupPushSubscription } from "@/lib/push-client";
+ import { startPageVisibilityTracking } from "@/lib/page-debug";
+@@ -62,6 +81,7 @@ import {
+   type NewSessionOptions,
+   type NewSessionTarget,
+   type ProjectChoice,
++  type ProjectWorktreeContext,
+ } from "@/lib/new-session-context";
+ import {
+   clearLastOpen,
+@@ -80,7 +100,7 @@ import {
+   SIDEBAR_MAX_WIDTH,
+   SIDEBAR_MIN_WIDTH,
+ } from "@/lib/panel-layout";
+-import type { BlockingExtensionUiRequest, SessionInfo } from "@/lib/types";
++import type { BlockingExtensionUiRequest, SessionInfo, SessionWorkspaceKind } from "@/lib/types";
+ import type { McpErrorResponse, ProjectTrustStatus } from "@/lib/api-types";
+ import type { ChatInputHandle } from "./ChatInput";
+ import type { AgentEndInfo, NewSessionChoices } from "@/hooks/useAgentSession";
+@@ -178,11 +198,6 @@ export function AppShell() {
+   // markers exclude ("already looking" — false while hidden). The favicon keeps
+   // their badge until the tab is opened again; never persisted, never dotted.
+   const [hiddenFinishedSessionIds, setHiddenFinishedSessionIds] = useState<Set<string>>(new Set());
+-  // The page showing that session, or another page's sidebar, may have chimed
+-  // for the same completion already (#1688).
+-  const handleBackgroundTaskDone = useCallback((sessionIds: string[], since: number) => {
+-    if (soundEnabledRef.current && claimDoneChime(sessionIds, since)) playDoneSound();
+-  }, [playDoneSound, soundEnabledRef]);
+   const [selectedSession, setSelectedSession] = useState<SessionInfo | null>(null);
+   // Latest selection readable from async callbacks whose captured state is
+   // stale (e.g. a delete that completes after the user navigated away).
+@@ -209,6 +224,10 @@ export function AppShell() {
+       selectedSession,
+     ];
+   }, [selectedSession, sessionCatalog]);
++  const availableProjectRoots = useMemo(
++    () => [...new Set(sessionsWithSelection.map((session) => session.projectRoot ?? session.cwd))].sort(),
++    [sessionsWithSelection],
++  );
+   const activeSessionFamily = useMemo(
+     () => getSessionFamily(sessionsWithSelection, selectedSession?.id),
+     [selectedSession?.id, sessionsWithSelection],
+@@ -287,7 +306,10 @@ export function AppShell() {
+   const [settingsModelsTarget, setSettingsModelsTarget] = useState<ModelsSettingsTarget | null>(null);
+   // The plain Settings button opens a phone's Settings on its list of sections; shortcuts open theirs.
+   const [settingsOpenAtHome, setSettingsOpenAtHome] = useState(false);
++  // The Tasks / Scheduled / Artifacts pages cover the chat column; null shows the chat.
++  const [workspaceView, setWorkspaceView] = useState<"tasks" | "scheduled" | "artifacts" | null>(null);
+   const [modelsRefreshKey, setModelsRefreshKey] = useState(0);
++  useStartupModelRefreshSync(() => setModelsRefreshKey((key) => key + 1));
+   const [projectTrust, setProjectTrust] = useState<ProjectTrustStatus | null>(null);
+   const [projectTrustDialogOpen, setProjectTrustDialogOpen] = useState(false);
+   const [projectTrustBusy, setProjectTrustBusy] = useState(false);
+@@ -670,12 +692,37 @@ export function AppShell() {
+   const fileWorkspaceGenerationRef = useRef(0);
+   const [terminalTabs, setTerminalTabs] = useState<TerminalTab[]>([]);
+   const [terminalsRestored, setTerminalsRestored] = useState(false);
++  const [artifactTabs, setArtifactTabs] = useState<ArtifactTab[]>([]);
++  // artifactPanelTab reads each tab's newest title; this re-renders when one changes.
++  useArtifactTitles(artifactTabs);
+   // Subagent tabs remain open within a project; side tabs follow their main session.
+   const [agentTabs, setAgentTabs] = useState<{ sessionId: string; label: string; side?: boolean }[]>([]);
+   const sideTabOwnerRef = useRef<string | null>(null);
+   const sideTabsReadyRef = useRef(false);
+   const sideTabsSavedOnWorkspaceSwitchRef = useRef(false);
+   const [activeCwd, setActiveCwd] = useState<string | null>(null);
++  // A chat runs in the hidden chat workspace (the server classifies it): its
++  // "project" is not a project, so project-only affordances stay closed. The
++  // chats root is remembered when the Chats entry opens it.
++  const [chatWorkspaceCwd, setChatWorkspaceCwd] = useState<string | null>(null);
++  const [newSessionWorkspaceKind, setNewSessionWorkspaceKind] = useState<SessionWorkspaceKind>("project");
++  const isChatCwd = (cwd: string | null) => {
++    if (!cwd || !chatWorkspaceCwd) return false;
++    const normCwd = cwd.replace(/[\\/]+$/, "");
++    const normRoot = chatWorkspaceCwd.replace(/[\\/]+$/, "");
++    return normCwd === normRoot || normCwd.startsWith(`${normRoot}/`) || normCwd.startsWith(`${normRoot}\\`);
++  };
++  const activeWorkspaceKind: SessionWorkspaceKind = selectedSession
++    ? (selectedSession.workspaceKind ?? (isChatCwd(selectedSession.cwd) ? "chat" : "project"))
++    : (chatWorkspaceCwd
++        ? (isChatCwd(newSessionCwd ?? activeCwd) ? "chat" : "project")
++        : newSessionWorkspaceKind);
++  const chatWorkspaceActive = activeWorkspaceKind === "chat";
++  useEffect(() => {
++    if (selectedSession === null && newSessionCwd && chatWorkspaceCwd && newSessionCwd !== chatWorkspaceCwd && isChatCwd(newSessionCwd)) {
++      setNewSessionCwd(chatWorkspaceCwd);
++    }
++  });
+   const activeProjectKeyRef = useRef<string | null>(null);
+   const [panelTabOrder, setPanelTabOrder] = useState<string[]>([]);
+   // The main chat's long-lived extension UIs, one tab each while they are open (LongLivedUiTab).
+@@ -710,6 +757,7 @@ export function AppShell() {
+       filePath: tab.label || translate("chat.extensionPanel"),
+       kind: "extension" as const,
+     })),
++    ...artifactTabs.map(artifactPanelTab),
+   ], panelTabOrder);
+   // A closed tab leaves the saved order, so reopening it appends it like any new tab.
+   // A key that changes only with the ids, in JSON: a file tab's id holds its path, and a
+@@ -722,6 +770,28 @@ export function AppShell() {
+     setPanelTabOrder((order) => order.every((id) => open.has(id)) ? order : order.filter((id) => open.has(id)));
+   }, [panelStripIds]);
+ 
++  // Message cards open artifacts through lib/artifact-store. An automatic open
++  // (a streamed artifact just finished) is skipped on mobile, where the panel
++  // would cover the reply that is still being read.
++  useEffect(() => setArtifactOpener((request) => {
++    if (request.auto && isMobile) return;
++    setArtifactTabs((tabs) => upsertArtifactTab(tabs, request, Date.now()));
++    setActiveFileTabId(artifactTabId(request.sessionId, request.identifier));
++    if (request.reveal !== false) setRightPanelOpen(true);
++  }), [isMobile]);
++
++  // Artifact tabs belong to the conversation they came from; leaving it closes
++  // them (they are not persisted - the transcript is the source of truth).
++  const artifactSessionId = selectedSession?.id ?? null;
++  useEffect(() => {
++    setArtifactTabs((tabs) => artifactTabsForSession(tabs, artifactSessionId));
++    setActiveFileTabId((current) => (
++      current?.startsWith("artifact:") && !current.startsWith(`artifact:${artifactSessionId}:`)
++        ? null
++        : current
++    ));
++  }, [artifactSessionId]);
++
+   useEffect(() => {
+     try {
+       const saved = restoreTerminalTabs(window.sessionStorage.getItem(TERMINAL_TABS_KEY));
+@@ -1075,6 +1145,7 @@ export function AppShell() {
+   }, [activeCwd, changeFileWorkspace, invalidateWorkspaceRestore, newSessionCwd, router, selectedSession, restoreWorkspaceContext]);
+ 
+   const handleSelectSession = useCallback((session: SessionInfo, isRestore = false, entryId?: string, blockIndex?: number, options?: SelectSessionOptions) => {
++    if (!isRestore) setWorkspaceView(null);
+     // A sidebar pick still waiting for its view yields to this one.
+     noteSessionNavigation();
+     setSearchTarget(entryId ? { sessionId: session.id, entryId, blockIndex } : null);
+@@ -1125,9 +1196,51 @@ export function AppShell() {
+     }
+   }, [activeCwd, changeFileWorkspace, invalidateWorkspaceRestore, router, isMobile, newSessionCwd, selectedSession]);
+ 
++  /** Opens a session by id for the Tasks / Scheduled pages; false when it is not listed. */
++  const openSessionById = useCallback((sessionId: string, entryId?: string): boolean => {
++    const session = sessionsWithSelection.find((candidate) => candidate.id === sessionId);
++    if (!session) return false;
++    setWorkspaceView(null);
++    handleSelectSession(session, false, entryId);
++    return true;
++  }, [handleSelectSession, sessionsWithSelection]);
++
++  // A page that started a session (the artifacts page's continue action) cannot
++  // open it before the sidebar relists; open it once it appears.
++  const pendingOpenSessionRef = useRef<string | null>(null);
++  useEffect(() => {
++    const pending = pendingOpenSessionRef.current;
++    if (!pending) return;
++    if (sessionsWithSelection.some((session) => session.id === pending)) {
++      pendingOpenSessionRef.current = null;
++      openSessionById(pending);
++    }
++  }, [openSessionById, sessionsWithSelection]);
++
++  const handleContinueArtifact = useCallback(async (
++    sourceSessionId: string,
++    _entryId: string,
++    prompt: string,
++  ) => {
++    const source = sessionsWithSelection.find((session) => session.id === sourceSessionId);
++    const cwd = source?.cwd ?? activeCwd ?? newSessionCwd;
++    if (!cwd) throw new Error(translate("workspace.selectProject"));
++    const response = await fetch("/api/agent/new", {
++      method: "POST",
++      headers: { "Content-Type": "application/json" },
++      body: JSON.stringify({ cwd, type: "prompt", message: prompt }),
++    });
++    const data = await response.json().catch(() => ({})) as { sessionId?: string; error?: string };
++    if (!response.ok || !data.sessionId) throw new Error(data.error ?? "Failed to start the session");
++    pendingOpenSessionRef.current = data.sessionId;
++    setRefreshKey((key) => key + 1);
++  }, [activeCwd, newSessionCwd, sessionsWithSelection, translate]);
++
+   const handleNewSession = useCallback((sessionId: string, cwd: string, projectKey?: string | null, options?: NewSessionOptions) => {
++    setWorkspaceView(null);
+     noteSessionNavigation();
+     invalidateWorkspaceRestore();
++    setNewSessionWorkspaceKind(options?.workspaceKind ?? "project");
+     const draftKey = `new:${sessionId}:${cwd}`;
+     // Leaving a fresh composer for another cwd parks its draft there, as a
+     // workspace switch does; New in the same cwd still starts empty. The bar
+@@ -1184,6 +1297,115 @@ export function AppShell() {
+     activeCwd,
+   });
+ 
++  const handleNativeMenuAction = useCallback((action: string) => {
++    if (action === "new-session") {
++      const cwd = selectedSession?.cwd ?? newSessionCwd ?? activeCwd;
++      if (!sidebarControlRef.current?.startNewSession() && cwd) {
++        handleNewSession(`menu-${Date.now()}`, cwd);
++      }
++      return;
++    }
++    if (action === "settings-general") {
++      openSettingsSection("general");
++      return;
++    }
++    if (action === "settings-models") {
++      openSettingsSection("models");
++      return;
++    }
++    if (action === "global-search") {
++      requestOpenGlobalSessionSearch();
++    }
++  }, [activeCwd, handleNewSession, newSessionCwd, openSettingsSection, selectedSession?.cwd]);
++  useNativeAppMenu(handleNativeMenuAction);
++
++  const handleDeepLinkNavigate = useCallback((target: DartBinDeepLinkTarget) => {
++    setWorkspaceView(null);
++    setSettingsSection(null);
++    setRefreshKey((k) => k + 1);
++
++    void (async () => {
++      let validated: { cwd: string; projectRoot?: string; projectKey?: string } | null = null;
++      if (target.cwd) {
++        try {
++          const res = await fetch("/api/cwd/validate", {
++            method: "POST",
++            headers: { "Content-Type": "application/json" },
++            body: JSON.stringify({ cwd: target.cwd }),
++          });
++          if (res.ok) {
++            const body = (await res.json()) as {
++              success?: boolean;
++              cwd?: string;
++              projectRoot?: string;
++              projectKey?: string;
++            };
++            if (body.success && body.cwd) {
++              validated = {
++                cwd: body.cwd,
++                projectRoot: body.projectRoot,
++                projectKey: body.projectKey,
++              };
++            }
++          }
++        } catch {
++          // Proceed with session lookup even if cwd validation failed.
++        }
++      }
++
++      if (target.session && target.session.toLowerCase() === "new") {
++        const destCwd = validated?.cwd ?? target.cwd ?? selectedSessionRef.current?.cwd ?? activeCwd;
++        if (destCwd) {
++          handleNewSession(`dl-${Date.now()}`, destCwd, validated?.projectKey ?? null);
++        }
++        return;
++      }
++
++      let allSessions = sessionsWithSelection;
++      try {
++        const res = await fetch("/api/sessions", { cache: "no-store" });
++        if (res.ok) {
++          const data = (await res.json()) as { sessions?: SessionInfo[] };
++          if (Array.isArray(data.sessions) && data.sessions.length > 0) {
++            allSessions = data.sessions;
++          }
++        }
++      } catch {
++        // Fall back to in-memory session catalog.
++      }
++
++      if (target.session) {
++        const needle = target.session;
++        const hit =
++          allSessions.find((s) => s.id === needle) ??
++          allSessions.find((s) => s.id.startsWith(needle) && !isHiddenRelation(s.relation));
++        if (hit) {
++          handleSelectSession(hit);
++          return;
++        }
++      }
++
++      if (validated) {
++        const matchingWorkspaceSessions = allSessions
++          .filter(
++            (s) =>
++              !isHiddenRelation(s.relation) &&
++              (s.cwd === validated!.cwd ||
++                (validated!.projectKey && s.projectKey === validated!.projectKey) ||
++                (validated!.projectRoot && s.projectRoot === validated!.projectRoot)),
++          )
++          .sort((a, b) => (a.modified < b.modified ? 1 : a.modified > b.modified ? -1 : 0));
++
++        if (matchingWorkspaceSessions[0]) {
++          handleSelectSession(matchingWorkspaceSessions[0]);
++        } else {
++          handleNewSession(`dl-${Date.now()}`, validated.cwd, validated.projectKey ?? null);
++        }
++      }
++    })();
++  }, [activeCwd, handleNewSession, handleSelectSession, sessionsWithSelection]);
++  useDartBinDeepLink(handleDeepLinkNavigate);
++
+   // Client-built transient SessionInfo (new session / fork) lacks the
+   // server-computed projectKey, which the same-project check in
+   // handleCwdChange relies on. Hydrate it from the session list so switching
+@@ -1220,41 +1442,67 @@ export function AppShell() {
+     title,
+     body,
+     tag,
++    isBackgroundSession,
+   }: {
+     targetSession: SessionInfo | null;
+     title: string;
+     body: string;
+     tag?: string;
++    isBackgroundSession?: boolean;
+   }) => {
+-    if (!("Notification" in window)) return;
+-
+-    const fire = () => {
+-      const sessionUrl = targetSession ? `/?session=${encodeURIComponent(targetSession.id)}` : "/";
+-      void showBrowserNotification({
+-        title,
+-        body,
+-        sessionUrl,
++    void (async () => {
++      let resolvedTitle = title;
++      let resolvedBody = body;
++      if (tag?.startsWith("pi-session-complete") && targetSession) {
++        const errorDetail = await probeSessionLatestError(targetSession.id);
++        const formatted = formatTaskOutcomeNotification({
++          locale,
++          session: targetSession,
++          fallbackTitle: title,
++          fallbackBody: body,
++          errorDetail,
++          isBackgroundSession,
++        });
++        resolvedTitle = formatted.title;
++        resolvedBody = formatted.body;
++      }
++      await deliverSystemTaskNotification({
++        targetSession,
++        title: resolvedTitle,
++        body: resolvedBody,
+         tag,
+-        onClick: () => {
+-          window.focus();
+-          if (targetSession) handleSelectSession(targetSession);
++        locale,
++        onActivateSession: (session) => {
++          if (session) {
++            setWorkspaceView(null);
++            handleSelectSession(session);
++          }
+         },
+       });
+-    };
+-
+-    if (Notification.permission === "granted") {
+-      fire();
+-      void setupPushSubscription(locale);
+-    } else if (Notification.permission === "default") {
+-      void Notification.requestPermission().then((p) => {
+-        if (p === "granted") {
+-          fire();
+-          void setupPushSubscription(locale);
+-        }
+-      });
+-    }
++    })();
+   }, [handleSelectSession, locale]);
+ 
++  // The page showing that session, or another page's sidebar, may have chimed
++  // for the same completion already (#1688).
++  const handleBackgroundTaskDone = useCallback((sessionIds: string[], since: number) => {
++    const claimed = claimDoneChime(sessionIds, since);
++    if (soundEnabledRef.current && claimed) playDoneSound();
++    if (!claimed || !shouldShowBrowserNotification()) return;
++    const currentId = selectedSessionRef.current?.id;
++    const finishedBgSession = sessionIds
++      .filter((id) => id !== currentId)
++      .map((id) => sessionsWithSelection.find((s) => s.id === id) ?? null)
++      .find((s) => s && !isHiddenRelation(s.relation)) ?? null;
++    if (!finishedBgSession) return;
++    deliverSessionNotification({
++      targetSession: finishedBgSession,
++      title: finishedBgSession.name ?? translate("i18n.sessionComplete"),
++      body: translate("i18n.taskFinished"),
++      tag: `pi-session-complete:${finishedBgSession.id}`,
++      isBackgroundSession: true,
++    });
++  }, [deliverSessionNotification, playDoneSound, sessionsWithSelection, soundEnabledRef, translate]);
++
+   const handleAgentEnd = useCallback((end: AgentEndInfo) => {
+     // The sidebar's reload merges the selected session's new row into it
+     // (handleSessionsChange), so no list fetch of its own here.
+@@ -1484,13 +1732,16 @@ export function AppShell() {
+   }, [handleOpenFile, selectedSession?.id]);
+ 
+   const handleOpenTerminal = useCallback((cwd: string) => {
++    // A chat has no shell: the terminal would hand it exactly what its policy
++    // withholds (lib/chat-workspace-policy.ts).
++    if (chatWorkspaceActive) return;
+     const existing = terminalTabs.find((tab) => tab.cwd === cwd);
+     const tab = existing ?? newTerminalTab(cwd);
+     if (!existing) setTerminalTabs((tabs) => [...tabs, tab]);
+     setActiveFileTabId(tab.id);
+     setRightPanelOpen(true);
+     if (isMobile) setSidebarOpen(false);
+-  }, [terminalTabs, isMobile]);
++  }, [chatWorkspaceActive, terminalTabs, isMobile]);
+ 
+   // A terminal's + button: another shell in the same folder, in a tab of its own.
+   const handleNewTerminal = useCallback((cwd: string) => {
+@@ -1634,6 +1885,13 @@ export function AppShell() {
+       setTerminalTabs((tabs) => tabs.map((tab) => tab.id === tabId && !tab.closing ? { ...tab, closing: "close" } : tab));
+       return;
+     }
++    if (tabId.startsWith("artifact:")) {
++      const next = panelTabAfterClosing(panelStripIds, [tabId]);
++      setArtifactTabs((tabs) => tabs.filter((tab) => tab.id !== tabId));
++      setActiveFileTabId((cur) => (cur === tabId ? next : cur));
++      if (!next) setRightPanelOpen(false);
++      return;
++    }
+     // A file with unsaved edits asks first; closing its tab ends the edit.
+     const fileTab = tabId.startsWith("file:") ? fileTabs.find((tab) => tab.id === tabId) : undefined;
+     if (fileTab?.filePath) {
+@@ -1702,6 +1960,24 @@ export function AppShell() {
+     activeNewSessionDraftKeyRef.current = newSessionDraftKey;
+   }, [newSessionDraftKey]);
+ 
++  const showChat = selectedSession !== null || effectiveNewSessionCwd !== null;
++  const activeComposerCwd = chatWorkspaceActive ? null : effectiveNewSessionCwd;
++  const knownProjectChoices = useMemo<readonly ProjectChoice[]>(() => {
++    if (sidebarNewSessionContext && sidebarNewSessionContext.projects.length > 0) {
++      return sidebarNewSessionContext.projects;
++    }
++    const byKey = new Map<string, ProjectChoice>();
++    for (const session of sessionsWithSelection) {
++      if (session.workspaceKind === "chat" || (chatWorkspaceCwd && (session.cwd === chatWorkspaceCwd || session.cwd.startsWith(`${chatWorkspaceCwd}/`) || session.cwd.startsWith(`${chatWorkspaceCwd}\\`)))) {
++        continue;
++      }
++      const root = session.projectRoot ?? session.cwd;
++      const key = session.projectKey ?? root;
++      if (!byKey.has(key)) byKey.set(key, { key, root });
++    }
++    return [...byKey.values()];
++  }, [sidebarNewSessionContext, sessionsWithSelection, chatWorkspaceCwd]);
++
+   // The bar above a fresh composer. Only a fresh composer moves, and only
+   // somewhere else: the folder in use would remount it for nothing. The
+   // control the move came from takes focus in the bar of the new composer.
+@@ -1712,7 +1988,7 @@ export function AppShell() {
+     if (target.projectKey && target.projectRoot && newSessionMoveRef.current?.cwd !== target.cwd) {
+       newSessionMoveRef.current = { cwd: target.cwd, project: { key: target.projectKey, root: target.projectRoot }, branch: null };
+     }
+-    sidebarControlRef.current?.startNewSessionIn({ ...target, carryComposer: true });
++    sidebarControlRef.current?.startNewSessionIn({ ...target, carryComposer: true, workspaceKind: "project" });
+   }, [effectiveNewSessionCwd, selectedSession]);
+   // The folder picker answers later: its pick runs the newest closure, guard included.
+   const pickNewSessionContextRef = useRef(handlePickNewSessionContext);
+@@ -1751,10 +2027,17 @@ export function AppShell() {
+   const handleNewSessionBarFocusDone = useCallback(() => {
+     newSessionBarFocusRef.current = null;
+   }, []);
+-  const newSessionContextBar = selectedSession === null && effectiveNewSessionCwd ? (
++  const composerContext: ProjectWorktreeContext | null = selectedSession !== null || !effectiveNewSessionCwd
++    ? null
++    : activeComposerCwd
++      ? contextForCwd(sidebarNewSessionContext, activeComposerCwd, newSessionMoveRef.current)
++      : { project: null, worktrees: null, currentWorktreePath: null, projects: knownProjectChoices };
++  const newSessionContextBar = composerContext ? (
+     <NewSessionContextBar
+-      context={contextForCwd(sidebarNewSessionContext, effectiveNewSessionCwd, newSessionMoveRef.current)}
++      context={composerContext}
+       mobile={isMobile}
++      placeholder={translate("workspace.noFolder")}
++      emptyWorktreeLabel={{ label: translate("workspace.noBranch"), title: translate("workspace.noBranchHint") }}
+       initialFocus={newSessionBarFocusRef.current}
+       onInitialFocusDone={handleNewSessionBarFocusDone}
+       onPick={handlePickNewSessionContext}
+@@ -1764,8 +2047,11 @@ export function AppShell() {
+       onCreateWorktree={handleCreateNewSessionWorktree}
+     />
+   ) : null;
+-  const showChat = selectedSession !== null || effectiveNewSessionCwd !== null;
+-  const projectTrustCwd = selectedSession?.cwd ?? effectiveNewSessionCwd;
++  // A chat lives in the hidden chat workspace: it is not a project and never
++  // asks for project trust.
++  const projectTrustCwd = chatWorkspaceActive
++    ? null
++    : selectedSession?.cwd ?? effectiveNewSessionCwd;
+   // While restoring initial session from URL, don't show the placeholder
+   const showPlaceholder = initialSessionRestored && !showChat;
+   // "Get started" before a project is picked: the model step's grey title while none is available.
+@@ -1840,11 +2126,12 @@ export function AppShell() {
+   }, [projectTrustCwd]);
+ 
+   const activeFileTab = fileTabs.find((tab) => tab.id === activeFileTabId) ?? null;
++  const activeArtifactTab = artifactTabs.find((tab) => tab.id === activeFileTabId) ?? null;
+   // Subagent work tabs: like files, only the active one is mounted.
+   const activeAgentTab = agentTabs.find((tab) => `agent:${tab.sessionId}` === activeFileTabId) ?? null;
+   const activeLongLivedTab = longLivedTabs.find((tab) => tab.id === activeFileTabId) ?? null;
+   const activeCwdName = activeCwd ? getFileName(activeCwd) || activeCwd : null;
+-  const windowTitle = activeCwdName ? `${activeCwdName} - Pi Web` : "Pi Web";
++  const windowTitle = activeCwdName ? `${activeCwdName} - ${PRODUCT_NAME}` : PRODUCT_NAME;
+ 
+   useEffect(() => {
+     const syncWindowTitle = () => {
+@@ -1888,8 +2175,15 @@ export function AppShell() {
+         hiddenFinishedSessionIds={hiddenFinishedSessionIds}
+         onRunningSessionIdsChange={handleRunningSessionIdsChange}
+         onSessionsChange={handleSessionsChange}
++        onOpenTasks={() => setWorkspaceView((view) => (view === "tasks" ? null : "tasks"))}
++        tasksOpen={workspaceView === "tasks"}
++        onOpenScheduled={() => setWorkspaceView((view) => (view === "scheduled" ? null : "scheduled"))}
++        scheduledOpen={workspaceView === "scheduled"}
++        onOpenArtifacts={() => setWorkspaceView((view) => (view === "artifacts" ? null : "artifacts"))}
++        artifactsOpen={workspaceView === "artifacts"}
++        onChatWorkspaceCwdChange={setChatWorkspaceCwd}
+       />
+-      <div style={{ padding: "8px", flexShrink: 0, display: "flex", justifyContent: "space-between", gap: 4 }}>
++      <div className="db-sidebar-footer">
+         {([
+           ["models", translate("common.models")],
+           ["skills", translate("common.skills")],
+@@ -1903,14 +2197,7 @@ export function AppShell() {
+               disabled={disabled}
+               title={disabled ? translate("settings.projectRequired") : label}
+               aria-label={label}
+-              style={{
+-                flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+-                height: 32, padding: 0, background: "none", border: "none",
+-                borderRadius: 9, color: "var(--text-muted)", cursor: disabled ? "default" : "pointer",
+-                fontSize: 12, opacity: disabled ? 0.35 : 1,
+-              }}
+-              onMouseEnter={(event) => { if (!disabled) { event.currentTarget.style.background = "var(--bg-hover)"; event.currentTarget.style.color = "var(--text)"; } }}
+-              onMouseLeave={(event) => { event.currentTarget.style.background = "none"; event.currentTarget.style.color = "var(--text-muted)"; }}
++              className="db-sidebar-footer-btn"
+             >
+               <SettingsSectionIcon section={section} size={14} strokeWidth={2} />
+               <span>{label}</span>
+@@ -1926,14 +2213,7 @@ export function AppShell() {
+           }}
+           title={translate("common.settings")}
+           aria-label={translate("common.settings")}
+-          style={{
+-            flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+-            height: 32, padding: 0, background: "none", border: "none",
+-            borderRadius: 9, color: "var(--text-muted)", cursor: "pointer",
+-            fontSize: 12,
+-          }}
+-          onMouseEnter={(event) => { event.currentTarget.style.background = "var(--bg-hover)"; event.currentTarget.style.color = "var(--text)"; }}
+-          onMouseLeave={(event) => { event.currentTarget.style.background = "none"; event.currentTarget.style.color = "var(--text-muted)"; }}
++          className="db-sidebar-footer-btn db-sidebar-footer-btn--settings"
+         >
+           <SettingsSectionIcon section="general" size={14} strokeWidth={2} />
+           <span>{translate("common.settings")}</span>
+@@ -2060,8 +2340,8 @@ export function AppShell() {
+   const renderChatToolbarActions = (mobile: boolean) => {
+     if (!mobile && !showChat) return null;
+     return (
+-      <div style={{ display: "flex", alignItems: "stretch", height: "100%" }}>
+-        <button
++      <div style={mobile ? { display: "flex", alignItems: "stretch", height: "100%" } : { display: "flex", alignItems: "stretch", height: "100%", flex: "0 1 auto", minWidth: 0, overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none" }}>
++        {selectedSession && <button
+           type="button"
+           onClick={() => {
+             handleViewFullHistory();
+@@ -2120,8 +2400,8 @@ export function AppShell() {
+             <path d="M12 7v5l3 2" />
+           </svg>
+           {!mobile && <span>{translate("history.label")}</span>}
+-        </button>
+-        {(() => {
++        </button>}
++        {selectedSession && (() => {
+           // 上下文压缩后当前消息可能不再包含 user 消息，需同时参考会话文件的消息总数。
+           const hasMessages = Boolean(
+             selectedSession
+@@ -2198,7 +2478,7 @@ export function AppShell() {
+             </button>
+           );
+         })()}
+-        {!(mobile && isNarrowMobile) && renderAgentsButton(mobile)}
++        {activeSessionFamily && !(mobile && isNarrowMobile) && renderAgentsButton(mobile)}
+         {sessionHasBranches && (mobile ? (
+           <button
+             type="button"
+@@ -2371,6 +2651,7 @@ export function AppShell() {
+           marginLeft: 0,
+           display: "flex", alignItems: "center", justifyContent: "flex-end",
+           flex: mobile ? 1 : undefined,
++          flexShrink: mobile ? undefined : 0,
+           minWidth: 0,
+           gap: mobile ? 7 : 10,
+           paddingLeft: mobile ? 6 : 12,
+@@ -2560,7 +2841,7 @@ export function AppShell() {
+         data-mobile-toolbar-file={mobile ? "true" : undefined}
+         style={{
+           // With a chat the Debug button is right-aligned instead (renderDebugButton).
+-          marginLeft: !mobile && !showChat ? "auto" : 0,
++          marginLeft: !mobile && (!showChat || workspaceView !== null) ? "auto" : 0,
+           display: "flex", alignItems: "center", justifyContent: "center",
+           width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
+           visibility: covered ? "hidden" : "visible",
+@@ -2626,17 +2907,28 @@ export function AppShell() {
+     );
+   };
+ 
++  // Desktop window chrome: the Tauri window has no native title bar, so the
++  // top bar is the drag region and carries the window buttons off macOS.
++  const desktopChrome = useDesktopChrome();
++  const windowDrag = useWindowDrag();
++
+   return (
+     <OpenSessionContext.Provider value={openSessionInPage}>
+-    <div style={{
+-      display: "flex",
+-      width: "100%",
+-      height: "var(--app-viewport-height, 100dvh)",
+-      paddingLeft: "env(safe-area-inset-left)",
+-      paddingRight: "env(safe-area-inset-right)",
+-      overflow: "hidden",
+-      background: "var(--bg)",
+-    }}>
++    <div
++      className="db-workspace-shell"
++      data-mac-window={desktopChrome.isMacOS || undefined}
++      data-sidebar-open={sidebarOpen || undefined}
++      data-sidebar-compact={sidebarResizer.width < 244 || undefined}
++      style={{
++        display: "flex",
++        width: "100%",
++        height: "var(--app-viewport-height, 100dvh)",
++        paddingLeft: "env(safe-area-inset-left)",
++        paddingRight: "env(safe-area-inset-right)",
++        overflow: "hidden",
++        background: "var(--bg)",
++      }}
++    >
+       {/* Mobile overlay backdrop */}
+       <div
+         className={`sidebar-overlay-backdrop${mobileSidebarReady ? "" : " sidebar-mobile-pending"}`}
+@@ -2687,15 +2979,18 @@ export function AppShell() {
+       <div inert={rightPanelFullWidth} style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
+         {/* Top bar with sidebar toggle */}
+         <div ref={topBarRef} style={{ flexShrink: 0, background: "var(--bg-panel)" }}>
+-        <div style={{ display: "flex", alignItems: "center", position: "relative", borderBottom: "1px solid var(--border)", height: "calc(var(--top-bar-height) + env(safe-area-inset-top))", paddingTop: "env(safe-area-inset-top)" }}>
++        <div className="db-app-toolbar" {...desktopChrome.dragRegionProps} {...windowDrag}>
+           <button
++            type="button"
+             onClick={handleSidebarToggle}
+-             title={sidebarOpen ? translate("sidebar.hide") : translate("sidebar.show")}
+-             aria-label={sidebarOpen ? translate("sidebar.hide") : translate("sidebar.show")}
++            title={sidebarOpen ? translate("sidebar.hide") : translate("sidebar.show")}
++            aria-label={sidebarOpen ? translate("sidebar.hide") : translate("sidebar.show")}
++            aria-expanded={sidebarOpen}
++            aria-controls="session-sidebar"
+             style={{
+               display: "flex", alignItems: "center", justifyContent: "center",
+               width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
+-              background: "none", border: "none", borderRight: "1px solid var(--border)",
++              background: "none", border: "none",
+               color: "var(--text-muted)", cursor: "pointer", flexShrink: 0,
+             }}
+             onMouseEnter={(e) => { e.currentTarget.style.color = "var(--text)"; }}
+@@ -2724,7 +3019,7 @@ export function AppShell() {
+                 height: "100%",
+               }}
+             >
+-              {isNarrowMobile && renderAgentsButton(true)}
++              {isNarrowMobile && activeSessionFamily && renderAgentsButton(true)}
+               {isNarrowMobile && (
+                 <button
+                   type="button"
+@@ -2756,10 +3051,10 @@ export function AppShell() {
+                   )}
+                 </button>
+               )}
+-              {!isNarrowMobile && renderChatToolbarActions(true)}
+-              {!isNarrowMobile && renderDebugButton(true)}
+-              {renderSessionStatsButton(true)}
+-              {renderMinimapToggle(true)}
++              {!isNarrowMobile && workspaceView === null && renderChatToolbarActions(true)}
++              {!isNarrowMobile && workspaceView === null && renderDebugButton(true)}
++              {workspaceView === null && renderSessionStatsButton(true)}
++              {workspaceView === null && renderMinimapToggle(true)}
+               {renderMainFileToggle(true)}
+               {isNarrowMobile && mobileToolbarMoreOpen && (
+                 <div
+@@ -2773,7 +3068,7 @@ export function AppShell() {
+                     right: 0,
+                     bottom: 0,
+                     // Right of the Agents and More buttons, which stay in place.
+-                    left: `calc(2 * ${TOP_BAR_ICON_BUTTON_SIZE})`,
++                    left: `calc(${activeSessionFamily ? 2 : 1} * ${TOP_BAR_ICON_BUTTON_SIZE})`,
+                     zIndex: 20,
+                     display: "flex",
+                     alignItems: "stretch",
+@@ -2792,7 +3087,7 @@ export function AppShell() {
+               )}
+             </div>
+           )}
+-          {!isMobile && (
++          {!isMobile && workspaceView === null && (
+             <>
+               {renderProjectTrustWarning(false)}
+               {renderChatToolbarActions(false)}
+@@ -3077,6 +3372,7 @@ export function AppShell() {
+             </div>
+           )}
+ 
++          <WindowControls />
+         </div>
+         {agentStripMembers && activeSessionFamily && selectedSession && activeTopPanel !== "agents" && (
+           <AgentMiniStrip
+@@ -3094,10 +3390,12 @@ export function AppShell() {
+ 
+         {/* Chat content */}
+         <div style={{ flex: 1, overflow: "hidden", position: "relative" }}>
++          <div inert={workspaceView !== null} aria-hidden={workspaceView !== null || undefined} style={{ height: "100%" }}>
+           {showChat ? (
+             <ChatWindow
+               key={sessionKey}
+               session={selectedSession}
++              workspaceKind={activeWorkspaceKind}
+               searchTarget={searchTarget?.sessionId === selectedSession?.id ? searchTarget : null}
+               onSearchTargetHandled={handleSearchTargetHandled}
+               initialScrollPosition={selectedSession ? sessionScrollPositionsRef.current.get(selectedSession.id) ?? null : null}
+@@ -3198,6 +3496,29 @@ export function AppShell() {
+               </div>
+             )
+           ) : null}
++          </div>
++          {workspaceView === "tasks" && (
++            <TasksView
++              sessions={sessionsWithSelection}
++              runningSessionIds={runningSessionIds}
++              onOpenSession={(sessionId, entryId) => { openSessionById(sessionId, entryId); }}
++              onOpenScheduledTask={() => setWorkspaceView("scheduled")}
++            />
++          )}
++          {workspaceView === "scheduled" && (
++            <ScheduledView
++              projectRoots={availableProjectRoots}
++              defaultCwd={selectedSession?.cwd ?? newSessionCwd ?? activeCwd ?? null}
++              onOpenSession={async (sessionId) => openSessionById(sessionId)}
++            />
++          )}
++          {workspaceView === "artifacts" && (
++            <ArtifactsView
++              runningCount={runningSessionIds.size}
++              onOpenInConversation={async (sessionId, entryId) => openSessionById(sessionId, entryId)}
++              onContinueInNewChat={handleContinueArtifact}
++            />
++          )}
+         </div>
+       </div>
+ 
+@@ -3231,7 +3552,7 @@ export function AppShell() {
+         } as React.CSSProperties}
+       >
+         {/* Right panel tab bar */}
+-        <div style={{
++        <div className="db-file-toolbar" {...desktopChrome.dragRegionProps} {...windowDrag} style={{
+           display: "flex",
+           alignItems: "center",
+           flexShrink: 0,
+@@ -3251,7 +3572,7 @@ export function AppShell() {
+           </div>
+           <button
+             type="button"
+-            className="right-panel-header-button file-panel-expand-button"
++            className="file-panel-expand-button"
+             onClick={handleRightPanelExpandToggle}
+             aria-controls="file-panel"
+             aria-pressed={rightPanelFullWidth}
+@@ -3271,7 +3592,14 @@ export function AppShell() {
+             aria-expanded={rightPanelOpen}
+             title={translate("files.hidePanel")}
+             aria-label={translate("files.hidePanel")}
+-            className="right-panel-header-button"
++            style={{
++              display: "flex", alignItems: "center", justifyContent: "center",
++              width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
++              background: "none", border: "none",
++              color: "var(--text)", cursor: "pointer", flexShrink: 0,
++            }}
++            onMouseEnter={(event) => { event.currentTarget.style.color = "var(--accent)"; }}
++            onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text)"; }}
+           >
+             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+               <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="15" y1="3" x2="15" y2="21" />
+@@ -3320,7 +3648,7 @@ export function AppShell() {
+               </div>
+             );
+           })}
+-          {!activeFileTab?.filePath && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab && (
++          {!activeFileTab?.filePath && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab && !activeArtifactTab && (
+             <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-dim)", fontSize: 12 }}>
+                {translate("files.noneOpen")}
+             </div>
+@@ -3337,6 +3665,15 @@ export function AppShell() {
+               />
+             </div>
+           ))}
++          {activeArtifactTab && (
++            <ArtifactPanel
++              key={`${activeArtifactTab.id}:${activeArtifactTab.versionRequest?.nonce ?? 0}`}
++              sessionId={activeArtifactTab.sessionId}
++              identifier={activeArtifactTab.identifier}
++              title={activeArtifactTab.title}
++              versionRequest={activeArtifactTab.versionRequest}
++            />
++          )}
+           {activeLongLivedTab && longLivedUiFeed && (
+             <LongLivedUiTab key={activeLongLivedTab.id} feed={longLivedUiFeed} requestId={activeLongLivedTab.requestId} />
+           )}
+@@ -3407,6 +3744,16 @@ export function AppShell() {
+         onStatus={setProjectTrust}
+       />
+     )}
++    {/* One in-app context menu for the whole page (the Tasks calendar's right-click). */}
++    <DomContextMenuHost />
++    <SessionSearchModal
++      sessions={sessionsWithSelection}
++      onSelectResult={(session, entryId) => {
++        setWorkspaceView(null);
++        handleSelectSession(session, false, entryId);
++      }}
++    />
++    <UpdateModal />
+     </OpenSessionContext.Provider>
+   );
+ }
+diff --git a/components/NewSessionContextBar.tsx b/components/NewSessionContextBar.tsx
+index 4ff12258..b08d9a23 100644
+--- a/components/NewSessionContextBar.tsx
++++ b/components/NewSessionContextBar.tsx
+@@ -2,17 +2,22 @@
+ 
+ import { useEffect, useRef, useState } from "react";
+ import { useI18n } from "@/hooks/useI18n";
+-import type { NewSessionContext, NewSessionTarget, ProjectChoice } from "@/lib/new-session-context";
++import type { NewSessionTarget, ProjectChoice, ProjectWorktreeContext } from "@/lib/new-session-context";
+ import { focusIfLost } from "@/lib/stacked-dialog";
+ import { ProjectWorktreePicker, type ProjectWorktreeControl, type ProjectWorktreePickerHandle } from "./ProjectWorktreePicker";
++import { BranchIcon } from "./SidebarIcons";
+ 
+ /** The bar's two controls. A move names the one it came from, which takes focus in the bar that replaces this one. */
+ export type NewSessionContextControl = ProjectWorktreeControl;
+ 
+ interface Props {
+-  context: NewSessionContext;
++  context: ProjectWorktreeContext;
+   /** A phone: the menus open as bottom sheets. */
+   mobile: boolean;
++  /** Shown on the folder button when no project folder is selected (e.g. Chat workspace). */
++  placeholder?: string;
++  /** Shown as a muted branch slot when the folder has no Git worktrees. */
++  emptyWorktreeLabel?: { label: string; title: string } | null;
+   /** The control the move that mounted this bar came from: it takes focus once, if focus fell to the page. */
+   initialFocus: NewSessionContextControl | null;
+   onInitialFocusDone: () => void;
+@@ -58,6 +63,8 @@ function loadHomeDir(): Promise<string> {
+ export function NewSessionContextBar({
+   context,
+   mobile,
++  placeholder,
++  emptyWorktreeLabel = null,
+   initialFocus,
+   onInitialFocusDone,
+   onPick,
+@@ -103,6 +110,7 @@ export function NewSessionContextBar({
+         context={context}
+         mobile={mobile}
+         label={t("workspace.newSessionContext")}
++        placeholder={placeholder}
+         homeDir={homeDir}
+         newWorktreeTitle={t("sidebar.newWorktreeForSession")}
+         onPick={onPick}
+@@ -111,6 +119,18 @@ export function NewSessionContextBar({
+         onRefreshWorktrees={onRefreshWorktrees}
+         onCreateWorktree={onCreateWorktree}
+       />
++      {!context.worktrees && emptyWorktreeLabel && (
++        <button
++          type="button"
++          aria-disabled="true"
++          tabIndex={-1}
++          title={emptyWorktreeLabel.title}
++          className="project-picker-button is-inactive db-composer-branch-empty"
++        >
++          <BranchIcon size={11} className="project-picker-icon" />
++          <span className="project-picker-label">{emptyWorktreeLabel.label}</span>
++        </button>
++      )}
+     </div>
+   );
+ }
+diff --git a/components/SessionSidebar.tsx b/components/SessionSidebar.tsx
+index bba84c2c..1accfe86 100644
+--- a/components/SessionSidebar.tsx
++++ b/components/SessionSidebar.tsx
+@@ -123,11 +123,16 @@ import { useSessionUiState } from "@/hooks/useSessionUiState";
+ import { archiveViewState, filesFoldState, useSidebarMotion } from "@/hooks/useSidebarMotion";
+ import { DirectoryPicker } from "./DirectoryPicker";
+ import { FileExplorer, type FileExplorerHandle, type FileExplorerToast } from "./FileExplorer";
+-import { PiWebTitle } from "./PiWebTitle";
++import { DartBinTitle } from "./dartbin/DartBinTitle";
+ import { ProjectWorktreePicker, type ProjectWorktreePickerHandle, type WorktreeRemoval } from "./ProjectWorktreePicker";
+ import { SessionSearch } from "./SessionSearch";
+ import { checkUnlistedRunningSessions } from "./session-catalog-helpers";
+ import { SessionTree, sessionRowTitle, type SessionTreeReveal } from "./SessionTree";
++import { ScheduledSidebarRow } from "./scheduled/ScheduledSidebarRow";
++import { TasksSidebarRow } from "./tasks/TasksSidebarRow";
++import { ArtifactsSidebarRow } from "./artifacts/ArtifactsSidebarRow";
++import { ChatsSidebarRow } from "./ChatsSidebarRow";
++import { ChatsSection } from "./ChatsSection";
+ import { menuFocusReturnTarget, SidebarMenu, SidebarMenuQuestion, type SidebarMenuAnchor, type SidebarMenuItem } from "./SidebarMenu";
+ import { SidebarToast, type SidebarToastAction, type SidebarToastData } from "./SidebarToast";
+ import {
+@@ -150,7 +155,6 @@ import {
+   PencilIcon,
+   PinIcon,
+   PinOffIcon,
+-  PlusIcon,
+   RefreshIcon,
+   RestoreIcon,
+   SearchIcon,
+@@ -293,6 +297,17 @@ interface Props {
+    * stops rendering the panel once it has finished closing (`sidebar-settled`).
+    */
+   visible?: boolean;
++  /** Opens the Tasks page; the row under the toolbar is absent without it. */
++  onOpenTasks?: () => void;
++  tasksOpen?: boolean;
++  /** Opens the Scheduled page; the row under the toolbar is absent without it. */
++  onOpenScheduled?: () => void;
++  scheduledOpen?: boolean;
++  /** Opens the Artifacts page; the row under the toolbar is absent without it. */
++  onOpenArtifacts?: () => void;
++  artifactsOpen?: boolean;
++  /** The hidden chat workspace root, once the Chats entry opened it. */
++  onChatWorkspaceCwdChange?: (cwd: string | null) => void;
+ }
+ 
+ /**
+@@ -537,7 +552,7 @@ function buttonAnchor(element: HTMLElement, align: "start" | "end"): SidebarMenu
+ 
+ export { sameIdsOr };
+ 
+-export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange, visible = true }: Props) {
++export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange, visible = true, onOpenTasks, tasksOpen, onOpenScheduled, scheduledOpen, onOpenArtifacts, artifactsOpen, onChatWorkspaceCwdChange }: Props) {
+   const { t } = useI18n();
+   const isMobile = useIsMobile();
+   // The session list's touch layout (tall rows, ⋯ always shown) follows a
+@@ -545,6 +560,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
+   const touchRows = useTouchRows();
+   const [selectedCwd, setSelectedCwd] = useState<string | null>(null);
+   const [homeDir, setHomeDir] = useState<string>("");
++  const chatWorkspaceCwdRef = useRef<string | null>(null);
+   // The files tab's project and worktree picker.
+   const filesPickerRef = useRef<ProjectWorktreePickerHandle>(null);
+   const {
+@@ -1101,7 +1117,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
+     fetch("/api/home").then((r) => r.json()).then((d: { home?: string }) => {
+       if (d.home) setHomeDir(d.home);
+     }).catch(() => {});
+-  }, []);
++    fetch("/api/chat-workspace", { cache: "no-store" })
++      .then((r) => (r.ok ? r.json() as Promise<{ cwd?: string }> : null))
++      .then((d) => {
++        if (!d?.cwd) return;
++        chatWorkspaceCwdRef.current = d.cwd;
++        onChatWorkspaceCwdChange?.(d.cwd);
++      })
++      .catch(() => {});
++  }, [onChatWorkspaceCwdChange]);
+ 
+   const restoredRef = useRef(false);
+ 
+@@ -1245,6 +1269,37 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
+     else selectWhenSessionViewReady(s.id, select, SELECT_WAIT_MS, Date.parse(s.modified));
+   }, [onSelectSession, setAllSessions]);
+ 
++  const continueChatInProject = useCallback(async (chat: SessionInfo, project: ProjectChoice) => {
++    try {
++      const res = await fetch(`/api/sessions/${encodeURIComponent(chat.id)}/continue-in-project`, {
++        method: "POST",
++        headers: { "Content-Type": "application/json" },
++        body: JSON.stringify({ cwd: project.root }),
++      });
++      const data = await res.json().catch(() => ({})) as { sessionId?: string; path?: string | null; cwd?: string; chatFolder?: string | null; error?: string };
++      if (!res.ok || !data.sessionId) throw new Error(data.error ?? `HTTP ${res.status}`);
++      if (data.chatFolder) showToast(t("sidebar.continueInProjectFolderNote", { path: data.chatFolder }));
++      const now = new Date().toISOString();
++      rememberProject({ cwd: project.root, projectKey: project.key, projectRoot: project.root });
++      setSelectedCwd(project.root);
++      handleSelectSessionFromList({
++        ...chat,
++        id: data.sessionId,
++        path: data.path ?? "",
++        cwd: data.cwd ?? project.root,
++        workspaceKind: "project",
++        projectRoot: project.root,
++        projectKey: project.key,
++        created: now,
++        modified: now,
++        parentSessionId: chat.id,
++      });
++      void loadSessions();
++    } catch (e) {
++      showToast(t("sidebar.continueInProjectFailed", { error: e instanceof Error ? e.message : String(e) }));
++    }
++  }, [handleSelectSessionFromList, loadSessions, rememberProject, showToast, t]);
++
+   // A row the pointer rests on, or presses, is read ahead. Never the open
+   // session: its view is cached when the chat leaves it, wider than a read.
+   const handlePrefetchFamily = useCallback((family: SessionFamily, immediate: boolean) => {
+@@ -1258,11 +1313,14 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
+   // path like a session pick, and the shell gets the target's project so it
+   // adopts it up front: a session in another project closes the previous
+   // project's file tabs instead of being mistaken for identity hydration.
+-  const startNewSessionIn = useCallback(({ cwd, projectKey, projectRoot, carryComposer }: NewSessionTarget) => {
++  const startNewSessionIn = useCallback(({ cwd, projectKey, projectRoot, carryComposer, workspaceKind }: NewSessionTarget) => {
+     // A worktree without sessions has no other source of identity yet.
+-    rememberProject({ cwd, projectKey, projectRoot });
++    if (workspaceKind !== "chat") rememberProject({ cwd, projectKey, projectRoot });
+     setSelectedCwd(cwd);
+-    onNewSession?.(createTempSessionId(), cwd, projectKey, carryComposer ? { carryComposer: true } : undefined);
++    const nextOptions: NewSessionOptions | undefined = carryComposer || workspaceKind
++      ? { ...(carryComposer ? { carryComposer: true } : {}), ...(workspaceKind ? { workspaceKind } : {}) }
++      : undefined;
++    onNewSession?.(createTempSessionId(), cwd, projectKey, nextOptions);
+   }, [onNewSession, rememberProject]);
+   // The handle below is made once: it calls the newest closure.
+   const startNewSessionInRef = useRef(startNewSessionIn);
+@@ -1306,10 +1364,16 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
+   // Ctrl+Alt+N calls it with no opener: focus goes back where it was.
+   const handleNewSession = useCallback((opener?: HTMLElement) => {
+     if (!newSessionCwd) return false;
++    const isChatCwd = newSessionCwd === chatWorkspaceCwdRef.current
++      || allSessions.some((session) => session.workspaceKind === "chat" && session.cwd === newSessionCwd);
++    if (isChatCwd) {
++      startNewSessionIn({ cwd: chatWorkspaceCwdRef.current ?? newSessionCwd, workspaceKind: "chat" });
++      return true;
++    }
+     if (newSessionCwdGone) askFolderForNewSession(opener ?? focusedElement());
+     else startNewSessionIn({ cwd: newSessionCwd });
+     return true;
+-  }, [askFolderForNewSession, newSessionCwd, newSessionCwdGone, startNewSessionIn]);
++  }, [allSessions, askFolderForNewSession, newSessionCwd, newSessionCwdGone, startNewSessionIn]);
+   startNewSessionRef.current = () => handleNewSession();
+ 
+   const recentProjects = useMemo(() => getRecentProjects(allSessions), [allSessions]);
+@@ -1394,8 +1458,19 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
+     () => ({ today, collapsed: new Set(recentCollapsed) }),
+     [today, recentCollapsed],
+   );
++  // Chats live outside the project groups; the server classifies them.
++  const chatSessions = useMemo(
++    () => allSessions.filter((session) => session.workspaceKind === "chat"),
++    [allSessions],
++  );
++  const projectSessions = useMemo(
++    () => allSessions.filter((session) => session.workspaceKind !== "chat"),
++    [allSessions],
++  );
+   const model = useMemo(() => buildSessionTree({
+-    sessions: allSessions,
++    // Chats have their own section above the tree (ChatsSection): the project
++    // groups never see them, so they stay out of project trust and worktrees.
++    sessions: projectSessions,
+     uiState,
+     runningIds: runningSessionIds,
+     awaitingIds: awaitingInputSessionIds,
+@@ -1407,7 +1482,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
+     pinnedCollapsed,
+     listMode,
+     recent: recentList,
+-  }), [allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId, currentProject, shownGroupExpansion, moreShown, pinnedCollapsed, listMode, recentList]);
++  }), [projectSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId, currentProject, shownGroupExpansion, moreShown, pinnedCollapsed, listMode, recentList]);
+   // Built while the archive view is rendered, its way out included: it
+   // leaves as it was, not empty.
+   const archiveMounted = archiveMotion.archiveMounted;
+@@ -2608,8 +2683,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
+   // chosen tab's label is bolder, the files tab carries the count). The
+   // brand's text reports its own changes (fitHeader).
+   const fitHeader = useHeaderFit(headerRef, (stacked
+-    ? ["below", t("sidebar.new")]
+-    : ["tabs", t("sidebar.tabSessions"), t("sidebar.tabFiles"), t("sidebar.new"), explorerCwd && changesCount > 0 ? changesCount : "", sidebarTab]
++    ? ["below"]
++    : ["tabs", t("sidebar.tabSessions"), t("sidebar.tabFiles"), explorerCwd && changesCount > 0 ? changesCount : "", sidebarTab]
+   ).join("\n"));
+   const archivedCount = model.archivedCount;
+ 
+@@ -2736,7 +2811,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
+           there (the panel's anchor, the versions on a click), and the
+           search is the sessions'. */}
+       <div ref={headerRef} className="sidebar-header">
+-        {stacked && <PiWebTitle onWidthChange={fitHeader} />}
++        {stacked && <DartBinTitle onWidthChange={fitHeader} />}
+         {!stacked && (
+           <div className="sidebar-tabs-list" role="tablist" aria-label={t("sidebar.tabsLabel")}>
+             <button
+@@ -2774,18 +2849,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
+           </div>
+         )}
+         <span className="sidebar-header-spacer" />
+-        <button
+-          type="button"
+-          className="sidebar-new-button"
+-          onClick={(event) => handleNewSession(event.currentTarget)}
+-          disabled={!newSessionCwd}
+-          title={newSessionCwd
+-            ? t(newSessionCwdGone ? "sidebar.newSessionFolderGone" : "sidebar.newSessionTitle", { path: newSessionCwd })
+-            : t("sidebar.selectProject")}
+-        >
+-          <PlusIcon size={12} />
+-          <span className="sidebar-new-label">{t("sidebar.new")}</span>
+-        </button>
+         <button
+           ref={searchButtonRef}
+           type="button"
+@@ -2823,6 +2886,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
+         </button>
+       </div>
+ 
++      <div className="sidebar-workspace-rows">
++        <ChatsSidebarRow onOpen={(cwd) => { chatWorkspaceCwdRef.current = cwd; onChatWorkspaceCwdChange?.(cwd); startNewSessionIn({ cwd, workspaceKind: "chat" }); }} />
++        {onOpenTasks && <TasksSidebarRow active={Boolean(tasksOpen)} runningCount={runningSessionIds.size} onOpen={onOpenTasks} />}
++        {onOpenScheduled && <ScheduledSidebarRow active={Boolean(scheduledOpen)} onOpen={onOpenScheduled} />}
++        {onOpenArtifacts && <ArtifactsSidebarRow active={Boolean(artifactsOpen)} onOpen={onOpenArtifacts} />}
++      </div>
++
+       {/* Sessions: every project's sessions, or the archive. A tab's panel,
+           or the top section, always shown, filling what the files leave. */}
+       <div
+@@ -2873,6 +2943,14 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
+             {/* Kept mounted under the archive view, so going back finds it as
+                 it was: inert while the archive slides in, then hidden. */}
+             <div className="sidebar-sessions-view" hidden={archiveMotion.mainHidden} inert={archiveMotion.mainInert}>
++              <ChatsSection
++                sessions={chatSessions}
++                selectedSessionId={selectedSessionId}
++                runningSessionIds={runningSessionIds}
++                onSelect={handleSelectSessionFromList}
++                projects={projectChoiceList}
++                onContinueInProject={continueChatInProject}
++              />
+               <SessionTree
+                 {...treeProps}
+                 rows={model.rows}
+diff --git a/components/SettingsPanel.test.mjs b/components/SettingsPanel.test.mjs
+index 176cde35..807b4903 100644
+--- a/components/SettingsPanel.test.mjs
++++ b/components/SettingsPanel.test.mjs
+@@ -32,3 +32,12 @@ test("signing out removes the stored drafts once the server signed out", async (
+ test("the login page returns only to a destination safeLoginDestination() accepts", () => {
+   assert.match(loginSource, /safeLoginDestination\(destination, window\.location\.origin\)/);
+ });
++
++test("Settings › General mounts DesktopAppSection and AppUpdatesSection, and Plugins opens without a project", async () => {
++  const panelSource = await readFile(new URL("./SettingsPanel.tsx", import.meta.url), "utf8");
++  const extrasSource = await readFile(new URL("./dartbin/DartBinSettingsExtras.tsx", import.meta.url), "utf8");
++  assert.match(panelSource, /<DartBinGeneralFooter\s+onBusyChange=\{onBusyChange\}\s*\/>/);
++  assert.match(extrasSource, /<DesktopAppSection\s*\/>/);
++  assert.match(extrasSource, /<AppUpdatesSection\s+onBusyChange=\{onBusyChange\}\s*\/>/);
++  assert.match(panelSource, /\{sectionHost\("plugins",\s*<PluginsConfig\s+embedded\s+key=\{cwd \?\? ""\}\s+cwd=\{cwd\}/);
++});
+diff --git a/components/SettingsPanel.tsx b/components/SettingsPanel.tsx
+index 73a9e01a..c0bd428a 100644
+--- a/components/SettingsPanel.tsx
++++ b/components/SettingsPanel.tsx
+@@ -41,6 +41,13 @@ import { McpConfig } from "./McpConfig";
+ import { ConfigButton, ConfigDetailNavigationContext, ConfigSwitch, type ConfigDetailNavigation } from "./SettingsUi";
+ import { FontSettings } from "./FontSettings";
+ import { HttpProxyForm } from "./HttpProxyForm";
++import {
++  DartBinAppearanceSettings,
++  DartBinArtifactsSettings,
++  DartBinGeneralFooter,
++  DartBinRemoteSettings,
++  DartBinWorkspaceSettings,
++} from "./dartbin/DartBinSettingsExtras";
+ import { SettingsSectionIcon } from "./SettingsSectionIcon";
+ import { readJsonOrThrow } from "@/lib/fetch-json";
+ import { errorMessage } from "@/lib/errors";
+@@ -76,7 +83,7 @@ const QUEUE_MODES = [
+   ["all", "settings.queueModeAll"],
+ ] as const;
+ 
+-function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, onQuoteSelectionChange }: Pick<Props, "sessionId" | "onSessionReloaded" | "quoteSelectionEnabled" | "onQuoteSelectionChange">) {
++function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, onQuoteSelectionChange, onBusyChange }: Pick<Props, "sessionId" | "onSessionReloaded" | "quoteSelectionEnabled" | "onQuoteSelectionChange"> & { onBusyChange: (busy: boolean) => void }) {
+   const { locale, setLocale, supportedLocales, t } = useI18n();
+   const { preference, setThemePreference } = useTheme();
+   const { width: chatContentWidth, setWidth: setChatContentWidth, fontSize, setFontSize } = useChatAppearance();
+@@ -308,6 +315,7 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled,
+             );
+           })}
+         </div>
++        <DartBinAppearanceSettings />
+       </section>
+ 
+       <section className="settings-general-section">
+@@ -448,6 +456,8 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled,
+         {queueModesError && <p role="alert" className="settings-general-error">{queueModesError}</p>}
+       </section>
+ 
++      <DartBinArtifactsSettings />
++
+       <section className="settings-general-section">
+         <h3 className="settings-general-heading">{t("settings.notices")}</h3>
+         <div className="settings-chat-options">
+@@ -551,6 +561,8 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled,
+         <HttpProxyForm label={t("settings.httpProxy")} />
+       </section>
+ 
++      <DartBinWorkspaceSettings />
++
+       <section className="settings-general-section">
+         <h3 className="settings-general-heading">{t("settings.pushPermission")}</h3>
+         <div className="settings-shell-option">
+@@ -575,6 +587,8 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled,
+         )}
+       </section>
+ 
++      <DartBinRemoteSettings />
++
+       <section className="settings-general-section">
+         <h3 className="settings-general-heading">{t("common.language")}</h3>
+         <div role="radiogroup" aria-label={t("common.language")} className="settings-language-options">
+@@ -611,6 +625,8 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled,
+           {logoutError && <p role="alert" className="settings-general-error">{logoutError}</p>}
+         </section>
+       )}
++
++      <DartBinGeneralFooter onBusyChange={onBusyChange} />
+     </div>
+   );
+ }
+@@ -732,6 +748,8 @@ export function SettingsPanel({
+   const { dropHistory, enter: enterPhoneLevel, goUp: goUpPhoneLevel, levelRef: phoneLevelRef } = phone;
+   const headerRef = useRef<HTMLDivElement>(null);
+   const backdropPressRef = useRef(false);
++  const installingRuntime = useRef(false);
++  const onBusyChange = useCallback((busy: boolean) => { installingRuntime.current = busy; }, []);
+   const mainRef = useRef<HTMLElement>(null);
+   /** Sections whose draft would be lost by closing, reported by their panels. */
+   const dirtySectionsRef = useRef(new Set<SettingsSection>());
+@@ -749,6 +767,7 @@ export function SettingsPanel({
+     if (isPhone && from !== phone.level) animatePhoneLevelChange(mainRef.current, headerRef.current, from, phone.level);
+   }, [isPhone, phone.level]);
+   const onClose = useCallback(() => {
++    if (installingRuntime.current) return;
+     if (dirtySectionsRef.current.size > 0 && !window.confirm(t("settings.discardChanges"))) return;
+     dropHistory();
+     closeSettings();
+@@ -911,13 +930,14 @@ export function SettingsPanel({
+             </nav>
+           )}
+           <ConfigDetailNavigationContext.Provider value={detailNavigation}>
+-          {sectionHost("general", <GeneralSettings sessionId={sessionId} onSessionReloaded={onSessionReloaded} quoteSelectionEnabled={quoteSelectionEnabled} onQuoteSelectionChange={onQuoteSelectionChange} />)}
++          {sectionHost("general", <GeneralSettings sessionId={sessionId} onSessionReloaded={onSessionReloaded} quoteSelectionEnabled={quoteSelectionEnabled} onQuoteSelectionChange={onQuoteSelectionChange} onBusyChange={onBusyChange} />)}
+           {sectionHost("models", <ModelsConfig embedded cwd={cwd} onClose={onClose} onDirtyChange={reportModelsDirty} initialTarget={initialSection === "models" ? modelsTarget : null} />)}
+           {/* Visited sections stay mounted, so the ones whose answer depends on trust take the page's
+               status and load again in place when trusting from Settings › MCP changes it. */}
+           {cwd && sectionHost("skills", <SkillsConfig embedded key={cwd} cwd={cwd} trust={projectTrust} onClose={onClose} />)}
+           {cwd && sectionHost("agents", <AgentsConfig embedded key={cwd} cwd={cwd} sessionId={sessionId} trust={projectTrust} onClose={onClose} onReloaded={onSessionReloaded} onDirtyChange={reportAgentsDirty} />)}
+-          {cwd && sectionHost("plugins", <PluginsConfig embedded key={cwd} cwd={cwd} sessionId={sessionId} trust={projectTrust} onClose={onClose} onReloaded={onSessionReloaded} />)}
++          {/* No project needed: featured basic plugins (Magpie) and global packages work alone, and a project adds its group. */}
++          {sectionHost("plugins", <PluginsConfig embedded key={cwd ?? ""} cwd={cwd} sessionId={sessionId} trust={projectTrust} onClose={onClose} onReloaded={onSessionReloaded} />)}
+           {/* No project needed: the global mcp.json is listed alone, and a project adds its group. */}
+           {sectionHost("mcp", <McpConfig embedded key={cwd ?? ""} cwd={cwd} trust={projectTrust} onTrustProject={onOpenTrustDialog} onProjectTrustChanged={onProjectTrustChanged} onClose={onClose} />)}
+           </ConfigDetailNavigationContext.Provider>
+diff --git a/components/TabBar.tsx b/components/TabBar.tsx
+index fb8ded08..cc22dad5 100644
+--- a/components/TabBar.tsx
++++ b/components/TabBar.tsx
+@@ -12,7 +12,7 @@ export interface Tab {
+   label: string;
+   filePath: string;
+   /** No kind: a file. `extension`: a long-lived extension UI (LongLivedUiTab). */
+-  kind?: "terminal" | "agent" | "side" | "extension";
++  kind?: "terminal" | "agent" | "side" | "extension" | "artifact";
+   closing?: boolean;
+   sourceSessionId?: string | null;
+   initialDisplayMode?: FileViewerDisplayMode;
+diff --git a/lib/api-types.ts b/lib/api-types.ts
+index a0730c26..242097e6 100644
+--- a/lib/api-types.ts
++++ b/lib/api-types.ts
+@@ -2,6 +2,13 @@ import type { McpExposure, ResourceDiagnostic } from "@earendil-works/pi-coding-
+ import type { McpImportNote } from "./mcp-import-core";
+ import type { SubagentProfile } from "./subagents";
+ 
++export interface TerminalSettingsResponse {
++  shell: string;
++  defaultShell: string | null;
++  options: { value: string; label: string }[];
++  unavailable: boolean;
++}
++
+ export interface SubagentProfilesResponse {
+   profiles: SubagentProfile[];
+ }
+diff --git a/lib/new-session-context.ts b/lib/new-session-context.ts
+index a1e84ce0..c77aa088 100644
+--- a/lib/new-session-context.ts
++++ b/lib/new-session-context.ts
+@@ -9,6 +9,7 @@
+ 
+ import { projectNameOf, type SidebarProject } from "./session-tree";
+ import { workspaceKeyOf } from "./workspace-memory";
++import type { SessionWorkspaceKind } from "./types";
+ 
+ export interface WorktreeChoice {
+   path: string;
+@@ -33,12 +34,16 @@ export interface NewSessionTarget {
+   projectRoot?: string;
+   /** The composer's bar: the fresh composer's draft and model picks move along. */
+   carryComposer?: boolean;
++  /** Whether the target opens in the chat workspace instead of a project. */
++  workspaceKind?: SessionWorkspaceKind;
+ }
+ 
+ /** How the shell starts a new session (`onNewSession`'s last argument). */
+ export interface NewSessionOptions {
+   /** Move the fresh composer's draft and model picks to the new one instead of parking the draft. */
+   carryComposer?: boolean;
++  /** Whether the new session starts in the chat workspace instead of a project. */
++  workspaceKind?: SessionWorkspaceKind;
+ }
+ 
+ /** What the sidebar reports for its cwd, for the bar above a fresh composer. */
+diff --git a/lib/settings-navigation.test.mjs b/lib/settings-navigation.test.mjs
+index 8d4ac8b0..aa0c5773 100644
+--- a/lib/settings-navigation.test.mjs
++++ b/lib/settings-navigation.test.mjs
+@@ -68,9 +68,10 @@ test("restores Settings › MCP without a project, since it lists the global fil
+   assert.equal(getLastSettingsSection("/project", storage), "mcp");
+   assert.ok(SETTINGS_SECTION_VALUES.includes("mcp"));
+   assert.equal(settingsSectionRequiresProject("mcp"), false);
++  assert.equal(settingsSectionRequiresProject("plugins"), false);
+   assert.equal(settingsSectionRequiresProject("models"), false);
+   assert.equal(settingsSectionRequiresProject("general"), false);
+-  for (const section of ["skills", "agents", "plugins"]) {
++  for (const section of ["skills", "agents"]) {
+     assert.equal(settingsSectionRequiresProject(section), true, section);
+   }
+ });
+@@ -87,9 +88,14 @@ test("keeps the MCP selection per project and once more for no project", () => {
+   assert.equal(getLastSettingsSelection("mcp", "/project-one", storage), "project\0lint");
+   assert.equal(getLastSettingsSelection("mcp", "/project-two", storage), "codemode");
+   assert.equal(getLastSettingsSelection("mcp", "/project-three", storage), null);
+-  // A project section still remembers nothing without a project.
+-  setLastSettingsSelection("plugins", "key", null, storage);
+-  assert.equal(getLastSettingsSelection("plugins", null, storage), null);
++  // Plugins also work without a project (for global packages & Magpie) and keep
++  // their no-project selection separate from per-project selections.
++  setLastSettingsSelection("plugins", "dartbin:magpie", null, storage);
++  assert.equal(getLastSettingsSelection("plugins", null, storage), "dartbin:magpie");
++  assert.equal(getLastSettingsSelection("plugins", "plugins", storage), null);
++  // A project-only section still remembers nothing without a project.
++  setLastSettingsSelection("skills", "key", null, storage);
++  assert.equal(getLastSettingsSelection("skills", null, storage), null);
+   // A folder literally named "mcp" cannot reach the no-project key.
+   assert.equal(getLastSettingsSelection("mcp", "mcp", storage), null);
+ });
+diff --git a/lib/settings-navigation.ts b/lib/settings-navigation.ts
+index 362e1a88..3ab772d4 100644
+--- a/lib/settings-navigation.ts
++++ b/lib/settings-navigation.ts
+@@ -18,9 +18,10 @@ export type ModelsSettingsTarget =
+   | { type: "add-provider" };
+ 
+ const STORAGE_KEY = "pi-web:settings-navigation";
+-// Sections that need a project to show anything. Settings › MCP is not one: it
+-// lists the global mcp.json without a project and adds a Project group with one.
+-const PROJECT_SECTIONS = new Set<SettingsSection>(["skills", "agents", "plugins"]);
++// Sections that need a project to show anything. Settings › MCP and Settings › Plugins
++// are not among them: global MCP servers, official basic plugins (Magpie), and global
++// packages work without a project, and opening a project adds its group.
++const PROJECT_SECTIONS = new Set<SettingsSection>(["skills", "agents"]);
+ 
+ /** Whether a section is unavailable until a project is open. */
+ export function settingsSectionRequiresProject(section: SettingsSection): boolean {
+@@ -65,9 +66,9 @@ function readState(storage: StorageLike): SettingsNavigationState {
+ function selectionKey(section: SettingsDetailSection, cwd?: string | null): string | null {
+   if (section === "models") return section;
+   if (cwd) return JSON.stringify([section, cwd]);
+-  // MCP works without a project; its selection then lives under the bare name,
+-  // which no project key (always an array) can collide with.
+-  return section === "mcp" ? section : null;
++  // MCP and Plugins work without a project; their selection then lives under the
++  // bare name, which no project key (always an array) can collide with.
++  return section === "mcp" || section === "plugins" ? section : null;
+ }
+ 
+ export function getLastSettingsSection(
+diff --git a/lib/types.ts b/lib/types.ts
+index 79a4b2b7..5bc640bc 100644
+--- a/lib/types.ts
++++ b/lib/types.ts
+@@ -267,10 +267,17 @@ export interface SessionTreeNode {
+   branchPreview?: BranchPreview;
+ }
+ 
++export type SessionWorkspaceKind = "project" | "chat";
++
+ export interface SessionInfo {
+   path: string;
+   id: string;
+   cwd: string;
++  /** Server-classified workspace identity. Chats use the hidden Pi workspace
++   *  and are excluded from projects, worktrees, and project trust. */
++  workspaceKind?: SessionWorkspaceKind;
++  /** A chat that owns a folder of its own (set by the server; a legacy chat has none). */
++  chatFolder?: boolean;
+   name?: string;
+   created: string;
+   modified: string;
+@@ -283,6 +290,9 @@ export interface SessionInfo {
+    *  UI; subagent and side relations form a visible parent/child tree. */
+   relation?:
+     | { kind: "fork"; originSessionId?: string }
++    /** Output of a scheduled task's run. Attached by /api/sessions from the run
++     *  index, hidden from the project tree and shown under Scheduled instead. */
++    | { kind: "scheduled"; taskId: string; runId: string }
+     | {
+         kind: "subagent";
+         parentSessionId: string;
+@@ -318,3 +328,24 @@ export interface SessionContext {
+   thinkingLevel: string;
+   model: { provider: string; modelId: string } | null;
+ }
++
++// ---------- DartBin overlay: live task snapshots (Tasks page) ----------
++
++export type AgentRunOutcome =
++  | { status: "done" }
++  | { status: "failed"; error: string }
++  | { status: "aborted" };
++
++/** What the Tasks page shows for one live session (`GET /api/agent/tasks`). */
++export interface AgentTaskSnapshot {
++  sessionId: string;
++  running: boolean;
++  /** When the current run started (ms); null while idle. */
++  runStartedAt: number | null;
++  /** The step the run is on: a tool by name, compacting, waiting to retry, or thinking. */
++  activity: { kind: "tool"; name: string } | { kind: "compacting" } | { kind: "retrying" } | { kind: "thinking" } | null;
++  /** Dialogs the session is blocked on, oldest first. */
++  waiting: { method: string; prompt: string }[];
++  /** How the last finished run ended, and when; null when none finished in this process. */
++  lastRun: { outcome: AgentRunOutcome; finishedAt: number } | null;
++}

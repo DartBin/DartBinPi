@@ -1,14 +1,17 @@
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertPayloadClean } from "./packaged-payload.mjs";
+import { buildRuntimeDownloadTargets, computeOverlayHash } from "./release-components.mjs";
 
 const abi = 1;
 const root = fileURLToPath(new URL("..", import.meta.url));
 const [stagingPath, version] = process.argv.slice(2);
 const osName = { darwin: "macos", linux: "linux", win32: "windows" }[process.platform];
-const architecture = { arm64: "aarch64", x64: "x86_64" }[process.arch];
+const rawArch = (process.env.DARTBIN_TARGET_ARCH ?? process.arch).trim();
+const architecture = { arm64: "aarch64", aarch64: "aarch64", x64: "x86_64", x86_64: "x86_64" }[rawArch];
 const key = process.env.DARTBIN_PI_RUNTIME_SIGNING_PRIVATE_KEY;
 const keyPath = process.env.DARTBIN_PI_RUNTIME_SIGNING_PRIVATE_KEY_PATH;
 if (!stagingPath || !/^\d+\.\d+\.\d+$/.test(version ?? "") || !osName || !architecture) {
@@ -35,11 +38,15 @@ const output = resolve(process.env.DARTBIN_RUNTIME_OUTPUT_DIR ?? join(root, ".ve
 mkdirSync(output, { recursive: true });
 const temp = mkdtempSync(join(output, ".pack-"));
 try {
+  const webPin = JSON.parse(readFileSync(join(root, "vendor", "pi-web.pin"), "utf8"));
+  const piWebVersion = webPin.version;
+  const overlayHash = computeOverlayHash(root);
   const runtimeManifest = join(staging, "dartbin-runtime.json");
-  writeFileSync(runtimeManifest, `${JSON.stringify({ abi, version, target }, null, 2)}\n`);
+  writeFileSync(runtimeManifest, `${JSON.stringify({ abi, version, piWebVersion, overlayHash, target }, null, 2)}\n`);
   const archive = join(temp, archiveName);
   const env = { ...process.env, COPYFILE_DISABLE: "1" };
   execFileSync("tar", ["--format=pax", "-czf", archive, "-C", staging, "dartbin-runtime.json", "server"], { env, stdio: "inherit" });
+  const sha256 = createHash("sha256").update(readFileSync(archive)).digest("hex");
 
   const signerEnv = { ...process.env };
   if (key || keyPath) {
@@ -53,9 +60,23 @@ try {
   const cli = join(root, "node_modules", "@tauri-apps", "cli", "tauri.js");
   execFileSync(process.execPath, [cli, "signer", "sign", "--app-version", version, archive], { env: signerEnv });
 
+  const extraMirrors = (process.env.DARTBIN_RUNTIME_MIRROR_URLS ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const { url, mirrors } = buildRuntimeDownloadTargets({
+    abi,
+    archiveName,
+    primaryUrl: process.env.DARTBIN_RUNTIME_PRIMARY_URL,
+    mirrorUrls: extraMirrors,
+  });
   const manifest = {
     version,
-    url: `https://github.com/DartBin/DartBinPi/releases/download/pi-runtime-v${abi}/${archiveName}`,
+    piWebVersion,
+    overlayHash,
+    url,
+    mirrors,
+    sha256,
     signature: readFileSync(`${archive}.sig`, "utf8").trim(),
   };
   writeFileSync(join(temp, manifestName), `${JSON.stringify(manifest, null, 2)}\n`);

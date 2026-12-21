@@ -245,6 +245,30 @@ fn same_local_html_url(url: &Url, expected_path: &Path) -> bool {
     }
 }
 
+fn allow_diagnostics_navigation(url: &Url, expected_path: &Path, is_macos: bool) -> bool {
+    same_local_html_url(url, expected_path) || (is_macos && url.as_str() == "about:blank")
+}
+
+#[cfg(target_os = "macos")]
+fn load_macos_diagnostics_html(window: &tauri::WebviewWindow, html: String) {
+    // On macOS, WKWebView's sandboxed WebContent process may deny `file://`
+    // loads issued via `[WKWebView loadRequest:]`. Use Apple's native
+    // `loadHTMLString:baseURL:` API so the self-contained diagnostics page
+    // renders reliably offline while still keeping `diagnostics.html` on disk.
+    let _ = window.with_webview(move |webview| unsafe {
+        use objc2::{msg_send, runtime::AnyObject};
+        use objc2_foundation::NSString;
+
+        let wk = webview.inner().cast::<AnyObject>();
+        if wk.is_null() {
+            return;
+        }
+        let ns_html = NSString::from_str(&html);
+        let nil_url: *const AnyObject = std::ptr::null();
+        let _: *mut AnyObject = msg_send![wk, loadHTMLString: &*ns_html, baseURL: nil_url];
+    });
+}
+
 /// Renders an offline-capable visual diagnostics window when the embedded Node.js
 /// runtime cannot start (missing/outdated Node.js, port conflict, or server crash),
 /// with 1-click Retry, Open Log Folder, Copy Full Report, and Quit actions.
@@ -342,15 +366,23 @@ Log Directory: {}\n\n\
     });
 
     let diag_html_path = dunce::simplified(&log_dir).join("diagnostics.html");
-    if fs::write(&diag_html_path, html.as_bytes()).is_err() {
-        fallback_dialog(app, error_detail, log_dir);
-        return;
-    }
-    let diag_url = match Url::from_file_path(&diag_html_path) {
-        Ok(u) => u,
-        Err(_) => {
+    #[cfg(target_os = "macos")]
+    let diag_url = {
+        let _ = fs::write(&diag_html_path, html.as_bytes());
+        Url::parse("about:blank").expect("valid about:blank URL")
+    };
+    #[cfg(not(target_os = "macos"))]
+    let diag_url = {
+        if fs::write(&diag_html_path, html.as_bytes()).is_err() {
             fallback_dialog(app, error_detail, log_dir);
             return;
+        }
+        match Url::from_file_path(&diag_html_path) {
+            Ok(u) => u,
+            Err(_) => {
+                fallback_dialog(app, error_detail, log_dir);
+                return;
+            }
         }
     };
 
@@ -375,7 +407,7 @@ Log Directory: {}\n\n\
     .resizable(true)
     .visible(true)
     .on_navigation(move |url| {
-        if same_local_html_url(url, &nav_diag_path) {
+        if allow_diagnostics_navigation(url, &nav_diag_path, cfg!(target_os = "macos")) {
             return true;
         }
         if url.host_str() == Some("dartbin.invalid") {
@@ -410,8 +442,16 @@ Log Directory: {}\n\n\
     })
     .build();
 
-    if built.is_err() {
-        fallback_dialog(app, error_detail, log_dir);
+    match built {
+        Ok(window) => {
+            #[cfg(target_os = "macos")]
+            load_macos_diagnostics_html(&window, html);
+            #[cfg(not(target_os = "macos"))]
+            let _ = window;
+        }
+        Err(_) => {
+            fallback_dialog(app, error_detail, log_dir);
+        }
     }
 }
 
@@ -477,5 +517,18 @@ mod tests {
         assert!(!same_local_html_url(&url, &other));
         let web = Url::parse("https://example.com/").unwrap();
         assert!(!same_local_html_url(&web, &tmp));
+    }
+
+    #[test]
+    fn allow_diagnostics_navigation_permits_about_blank_only_on_macos() {
+        let tmp = env::temp_dir().join("dartbin-diag-nav-test.html");
+        let blank = Url::parse("about:blank").unwrap();
+        let file = Url::from_file_path(&tmp).unwrap();
+        let external = Url::parse("https://example.com/").unwrap();
+        assert!(allow_diagnostics_navigation(&blank, &tmp, true));
+        assert!(!allow_diagnostics_navigation(&blank, &tmp, false));
+        assert!(allow_diagnostics_navigation(&file, &tmp, false));
+        assert!(allow_diagnostics_navigation(&file, &tmp, true));
+        assert!(!allow_diagnostics_navigation(&external, &tmp, true));
     }
 }

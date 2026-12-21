@@ -1,0 +1,101 @@
+diff --git a/components/MarkdownBody.tsx b/components/MarkdownBody.tsx
+index 2b6efe82..cb155ec2 100644
+--- a/components/MarkdownBody.tsx
++++ b/components/MarkdownBody.tsx
+@@ -15,6 +15,7 @@ import { ImagePreview } from "./ImagePreview";
+ import { MermaidBlock, CodeBlock } from "./MermaidBlock";
+ import { PlantUmlBlock } from "./PlantUmlBlock";
+ import { SvgBlock } from "./SvgBlock";
++import { renderDartBinFence } from "./dartbin/MarkdownFences";
+ 
+ const MarkdownLinkContext = createContext(false);
+ 
+@@ -150,7 +151,9 @@ const MarkdownBlock = memo(function MarkdownBlock({ markdown, remarkPlugins, url
+ });
+ 
+ /** A fenced block: a diagram's block for mermaid, svg and plantuml, else a code block. */
+-function renderFence(lang: string, code: string, isStreaming: boolean | undefined, diagramStreaming = isStreaming) {
++function renderFence(lang: string, code: string, isStreaming: boolean | undefined, diagramStreaming = isStreaming, fixable = false) {
++  const custom = renderDartBinFence(lang, code, { isStreaming, diagramStreaming, fixable });
++  if (custom) return custom;
+   if (lang === "mermaid") return <MermaidBlock code={code} isStreaming={diagramStreaming} defaultPreview />;
+   if (lang === "svg") return <SvgBlock code={code} isStreaming={diagramStreaming} />;
+   if (isPlantUmlLang(lang)) return <PlantUmlBlock code={code} lang={lang} isStreaming={diagramStreaming} />;
+@@ -172,7 +175,7 @@ export const MarkdownBody = memo(function MarkdownBody({ children, className, is
+       const lang = className?.replace("language-", "").toLowerCase() ?? "";
+       const raw = String(children);
+       const isBlock = className?.includes("language-") || raw.includes("\n");
+-      if (isBlock) return renderFence(lang, raw.replace(/\n$/, ""), isStreaming);
++      if (isBlock) return renderFence(lang, raw.replace(/\n$/, ""), isStreaming, isStreaming, !keepLineBreaks && !keepTextLayout);
+       return (
+         <code
+           className="markdown-inline-code"
+@@ -273,7 +276,7 @@ export const MarkdownBody = memo(function MarkdownBody({ children, className, is
+         // each time was most of a streamed reply's work. A closed diagram fence
+         // previews straight away while code blocks keep skipping Prism (#433).
+         const fence = isStreaming ? parseFenceBlock(block) : null;
+-        if (fence) return <Fragment key={index}>{renderFence(fence.lang, fence.code, true, !fence.closed)}</Fragment>;
++        if (fence) return <Fragment key={index}>{renderFence(fence.lang, fence.code, true, !fence.closed, false)}</Fragment>;
+         return (
+         <MarkdownBlock
+           key={index}
+diff --git a/components/MermaidBlock.tsx b/components/MermaidBlock.tsx
+index 2e1f23b5..fe4bb8cd 100644
+--- a/components/MermaidBlock.tsx
++++ b/components/MermaidBlock.tsx
+@@ -1,6 +1,6 @@
+ "use client";
+ 
+-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
++import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+ import type { SyntaxHighlighterProps } from "react-syntax-highlighter";
+ import renderSyntaxNode from "react-syntax-highlighter/dist/esm/create-element";
+ import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-light";
+@@ -17,12 +17,28 @@ interface MermaidBlockProps {
+   code: string;
+   isStreaming?: boolean;
+   defaultPreview?: boolean;
++  /** Scale the diagram to the width it is shown in (see `.mermaid-fit`). */
++  fit?: boolean;
+ }
+ 
+ const ZOOM_STEP = 0.25;
+ const ZOOM_MIN = 0.5;
+ const ZOOM_MAX = 3;
+ 
++// Without a readable viewBox the variable stays unset and the CSS falls back
++// to the plain width: a 0px natural width would hide the diagram entirely.
++function fitStyle(fit: boolean, svg: string): CSSProperties | undefined {
++  const width = fit ? mermaidNaturalWidth(svg) : null;
++  return width ? ({ "--mermaid-natural-width": `${width}px` } as CSSProperties) : undefined;
++}
++
++/** The natural width of a rendered Mermaid SVG, from its viewBox. */
++export function mermaidNaturalWidth(svg: string): number | null {
++  const match = /<svg\b[^>]*?\sviewBox="\s*-?[\d.]+[\s,]+-?[\d.]+[\s,]+([\d.]+)[\s,]+[\d.]+\s*"/i.exec(svg);
++  const width = match ? Number(match[1]) : NaN;
++  return Number.isFinite(width) && width > 0 ? width : null;
++}
++
+ export function downloadSvgFile(xml: string, filename: string): void {
+   const url = URL.createObjectURL(new Blob([xml], { type: "image/svg+xml;charset=utf-8" }));
+   const link = document.createElement("a");
+@@ -134,7 +150,7 @@ export function renderMermaidSvg(code: string, isDark: boolean, getMermaid: () =
+   return tracked;
+ }
+ 
+-export function MermaidBlock({ code, isStreaming, defaultPreview = false }: MermaidBlockProps) {
++export function MermaidBlock({ code, isStreaming, defaultPreview = false, fit = false }: MermaidBlockProps) {
+   const { isDark } = useTheme();
+   const { t } = useI18n();
+   const [showPreview, setShowPreview] = useState(defaultPreview);
+@@ -199,7 +215,8 @@ export function MermaidBlock({ code, isStreaming, defaultPreview = false }: Merm
+           <button
+             ref={previewRef}
+             type="button"
+-            className="mermaid-block mermaid-preview-button"
++            className={`mermaid-block mermaid-preview-button${fit ? " mermaid-fit" : ""}`}
++            style={fitStyle(fit, readySvg)}
+             title={t("i18n.openMermaidViewer")}
+             aria-label={t("i18n.openMermaidViewer")}
+             onClick={() => setZoomOpen(true)}

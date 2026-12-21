@@ -1,0 +1,1206 @@
+diff --git a/app/api/agent/new/route.ts b/app/api/agent/new/route.ts
+index 687833b8..cffd29f1 100644
+--- a/app/api/agent/new/route.ts
++++ b/app/api/agent/new/route.ts
+@@ -6,6 +6,7 @@ import { allowFileRoot } from "@/lib/file-access";
+ import { invalidateSessionListCache } from "@/lib/session-reader";
+ import { startRpcSession } from "@/lib/rpc-manager";
+ import { cwdMissingBody } from "@/lib/missing-cwd";
++import { ensureChatWorkspace, isChatWorkspacePath } from "@/lib/chat-workspace";
+ import { isThinkingLevel } from "@/lib/thinking-levels";
+ import { errorMessage, httpErrorStatus, refusal } from "@/lib/errors";
+ 
+@@ -45,12 +46,19 @@ export async function POST(req: Request) {
+       }, { status: 400 });
+     }
+ 
++    // A chat lives in its own workspace: create it on demand, and never pin a
++    // project tool preset to it - the chat policy decides its tools
++    // (lib/dartbin/chat-session.ts).
++    const chatWorkspace = isChatWorkspacePath(cwd);
++    if (chatWorkspace) await ensureChatWorkspace();
++
+     // Use a one-time key so startRpcSession's lock doesn't conflict with real session ids
+-    const { provider, modelId, toolNames, thinkingLevel, ...promptCommand } = command as { provider?: string; modelId?: string; toolNames?: string[]; thinkingLevel?: unknown; [key: string]: unknown };
++    const { provider, modelId, toolNames: requestedToolNames, thinkingLevel, ...promptCommand } = command as { provider?: string; modelId?: string; toolNames?: string[]; thinkingLevel?: unknown; [key: string]: unknown };
+     if ((provider && !modelId) || (!provider && modelId)) {
+       throw refusal("provider and modelId must be provided together", 400);
+     }
+     const explicitThinkingLevel = parseThinkingLevel(thinkingLevel);
++    const toolNames = chatWorkspace ? undefined : requestedToolNames;
+ 
+     // Must be unique per request: startRpcSession coalesces concurrent callers
+     // that share a key onto one session. Date.now() (ms resolution) collides for
+@@ -65,7 +73,7 @@ export async function POST(req: Request) {
+     // Keep the files-route allowed-roots cache (see app/api/files/[...path]/route.ts)
+     // in sync so the new cwd is immediately readable via /api/files. Without this,
+     // a file request under a brand-new cwd would 403 for up to the cache TTL.
+-    allowFileRoot(cwd);
++    allowFileRoot(session.cwd || cwd);
+     invalidateSessionListCache();
+ 
+     // Answers before session_start has finished when it waits on an extension dialog (#1678):
+@@ -79,6 +87,7 @@ export async function POST(req: Request) {
+       return NextResponse.json({
+         success: true,
+         sessionId: realSessionId,
++        ...(session.cwd && session.cwd !== cwd ? { cwd: session.cwd } : {}),
+         data: null,
+         model: state.model
+           ? { provider: state.model.provider, modelId: state.model.id }
+@@ -93,6 +102,7 @@ export async function POST(req: Request) {
+     return NextResponse.json({
+       success: true,
+       sessionId: realSessionId,
++      ...(session.cwd && session.cwd !== cwd ? { cwd: session.cwd } : {}),
+       data: result,
+       model: state.model
+         ? { provider: state.model.provider, modelId: state.model.id }
+diff --git a/app/api/open-in-explorer/route.ts b/app/api/open-in-explorer/route.ts
+index c0af3953..9817e7ef 100644
+--- a/app/api/open-in-explorer/route.ts
++++ b/app/api/open-in-explorer/route.ts
+@@ -2,7 +2,8 @@ import { stat } from "fs/promises";
+ import { resolve } from "path";
+ import { NextResponse } from "next/server";
+ import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
+-import { fileManagerPlatform, isFileManagerSupported, isLoopbackHost, launchFileManager } from "@/lib/open-in-file-manager";
++import { fileManagerPlatform, isFileManagerSupported, launchFileManager } from "@/lib/open-in-file-manager";
++import { isLocalRequest } from "@/lib/remote-access";
+ import { errorMessage } from "@/lib/errors";
+ 
+ export const dynamic = "force-dynamic";
+@@ -10,7 +11,8 @@ export const runtime = "nodejs";
+ 
+ /** Whether this request may raise a file-manager window on the server. */
+ function availabilityFor(request: Request): { supported: boolean; reason: string | null } {
+-  if (!isLoopbackHost(request.headers.get("host"))) return { supported: false, reason: "remote" };
++  // A relayed or Tailscale-forwarded request carries a loopback Host too; isLocalRequest tells them apart.
++  if (!isLocalRequest(request)) return { supported: false, reason: "remote" };
+   if (!isFileManagerSupported(process.platform)) return { supported: false, reason: "unsupported-platform" };
+   return { supported: true, reason: null };
+ }
+diff --git a/components/ChatInput.tsx b/components/ChatInput.tsx
+index 5fadee02..b088b053 100644
+--- a/components/ChatInput.tsx
++++ b/components/ChatInput.tsx
+@@ -1,5 +1,6 @@
+ "use client";
+ 
++import { ComposerActions } from "./dartbin/ComposerActions";
+ import type { MessageKey } from "@/lib/i18n/types";
+ import React, {
+   memo,
+@@ -26,6 +27,11 @@ import {
+   type ChatDraftImage,
+ } from "@/lib/draft-store";
+ import { MAX_ATTACHED_IMAGE_BYTES, MAX_ATTACHED_IMAGES } from "@/lib/image-attachments";
++import {
++  compressComposerImages,
++  formatCompressionBadgeText,
++  MAX_RAW_IMAGE_INPUT_BYTES,
++} from "@/lib/dartbin/image-compress";
+ import {
+   AT_RESULT_LIMIT,
+   buildEntriesFromFiles,
+@@ -61,6 +67,9 @@ import { composerKeyAction } from "@/lib/composer-keys";
+ import { pasteIntoComposer } from "@/lib/composer-paste";
+ import { builtinCommandFocusEffect, queueDraft, runLockedBuiltinCommand, sendDraft } from "@/lib/composer-send";
+ import { useTokenMenu } from "@/hooks/useTokenMenu";
++import { ComposerEffectsSlot } from "./dartbin/ComposerEffectsSlot";
++import { ChatAccessMenu } from "./ChatAccessRows";
++import type { ChatAccessControls } from "@/hooks/useChatAccess";
+ import {
+   argumentCompletionSnapshotKey,
+   argumentCompletionSnapshotIsCurrent,
+@@ -173,6 +182,14 @@ interface Props {
+   cwd?: string | null;
+   /** Files picked with the attach button, handled like files dropped onto the chat. Without it the button takes images only. */
+   onAttachFiles?: (files: File[]) => void;
++  /** Chat workspace mode: hides project tool presets and mounts the chat access menu. */
++  chatOnly?: boolean;
++  /** A chat's folder and computer access (null while unknown or for a legacy chat). */
++  chatAccess?: ChatAccessControls | null;
++  /** The user flipped "let this chat use my computer"; the parent checks busy state and applies it. */
++  onToggleChatUnlocked?: (nextUnlocked: boolean) => void;
++  /** Working-directory / branch strip rendered inside the composer's outer tray shell. */
++  contextHeader?: React.ReactNode;
+ }
+ 
+ export interface ChatInputHandle {
+@@ -453,7 +470,7 @@ function paletteCardStyle(active: boolean): React.CSSProperties {
+ // Memoized: its props hold still while a reply streams or a tool runs, and the
+ // chat around it re-renders through both.
+ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatInput({
+-  onSend, onAbort, onSteer, onSideChat, onFollowUp, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching,
++  onSend, onAbort, onSteer, onSideChat, onFollowUp, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings: _modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching,
+   defaultModel, onSetDefaultModel,
+   onCompact, onAbortCompaction, isCompacting, compactError, onDismissCompactError, compactResult, toolPreset, onToolPresetChange,
+   thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
+@@ -467,6 +484,10 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
+   draftKey,
+   cwd,
+   onAttachFiles,
++  chatOnly = false,
++  chatAccess = null,
++  onToggleChatUnlocked,
++  contextHeader,
+   compact = false,
+ }: Props, ref) {
+   const { t, locale } = useI18n();
+@@ -483,13 +504,23 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
+   const [attachedImages, setAttachedImages] = useState<AttachedImage[]>(() => (
+     draftKey ? draftImagesToAttachedImages(getDraft(draftKey)?.images) : []
+   ));
++  const [compressionNotice, setCompressionNotice] = useState<string | null>(null);
++  const compressionNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
++  useEffect(() => {
++    if (attachedImages.length === 0 && compressionNotice) {
++      setCompressionNotice(null);
++    }
++  }, [attachedImages.length, compressionNotice]);
++  useEffect(() => () => {
++    if (compressionNoticeTimerRef.current) clearTimeout(compressionNoticeTimerRef.current);
++  }, []);
+   // Quoted sessions show as chips beside the images; their `[title](#session:id)`
+   // tokens are written into the message only when it is sent (#1716).
+   const [attachedReferences, setAttachedReferences] = useState<SessionReferenceTarget[]>(() => (
+     draftKey ? getDraft(draftKey)?.references ?? [] : []
+   ));
+   const trimmedValue = value.trimStart();
+-  const bashMode = attachedImages.length === 0 && attachedReferences.length === 0 && trimmedValue.startsWith("!");
++  const bashMode = !(chatOnly && !chatAccess?.state.unlocked) && attachedImages.length === 0 && attachedReferences.length === 0 && trimmedValue.startsWith("!");
+   const bashExcluded = bashMode && trimmedValue.startsWith("!!");
+   const [argumentCompletions, setArgumentCompletions] = useState<Array<{ value: string; label: string; description?: string }>>([]);
+   const argumentCompletionsRef = useRef(argumentCompletions);
+@@ -815,12 +846,24 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
+       0,
+       MAX_ATTACHED_IMAGES - attachedImagesRef.current.length - pendingImageCountRef.current,
+     );
+-    const imageFiles = files
+-      .filter((f) => f.type.startsWith("image/") && f.size <= MAX_ATTACHED_IMAGE_BYTES)
++    const candidateFiles = files
++      .filter((f) => f.type.startsWith("image/") && f.size <= MAX_RAW_IMAGE_INPUT_BYTES)
+       .slice(0, remaining);
+-    if (!imageFiles.length) return;
+-    pendingImageCountRef.current += imageFiles.length;
++    if (!candidateFiles.length) return;
++    pendingImageCountRef.current += candidateFiles.length;
+     try {
++      const compressed = await compressComposerImages(candidateFiles);
++      const imageFiles = compressed.files.filter((f) => f.size <= MAX_ATTACHED_IMAGE_BYTES);
++      if (!imageFiles.length) return;
++      const badgeText = formatCompressionBadgeText(compressed, locale);
++      if (badgeText) {
++        if (compressionNoticeTimerRef.current) clearTimeout(compressionNoticeTimerRef.current);
++        setCompressionNotice(badgeText);
++        compressionNoticeTimerRef.current = setTimeout(() => {
++          setCompressionNotice(null);
++          compressionNoticeTimerRef.current = null;
++        }, 4200);
++      }
+       const newImages = await Promise.all(
+         imageFiles.map(async (file) => ({
+           ...await readImageFile(file, file.type),
+@@ -835,9 +878,9 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
+         return next;
+       });
+     } finally {
+-      pendingImageCountRef.current -= imageFiles.length;
++      pendingImageCountRef.current -= candidateFiles.length;
+     }
+-  }, [compact]);
++  }, [compact, locale]);
+ 
+   const handleFilePick = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+     attachPickedFiles(e.target, onAttachFiles, processImageFiles);
+@@ -1851,7 +1894,6 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
+       <div style={{ ...(compact ? undefined : { display: "flex", flexDirection: "column", minHeight: 0, width: "100%" }), maxWidth: "var(--chat-content-max-width, 820px)", margin: "0 auto" }}>
+         <MissingCwdBanner cwd={missingCwd} onFork={onForkMissingCwd} />
+         <ModelErrorBanner error={modelError} />
+-        <ModelScopeWarningBanner warnings={modelScopeWarnings} />
+         {showImageUnsupportedWarning && (() => {
+           const entry = modelList?.find((m) => m.provider === model?.provider && m.id === model?.modelId);
+           return (
+@@ -2033,7 +2075,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
+         )}
+         {/* Image previews */}
+         {attachedImages.length > 0 && (
+-          <div style={{ display: "flex", gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
++          <div style={{ display: "flex", gap: 6, marginBottom: 6, flexWrap: "wrap", alignItems: "center" }}>
+             {attachedImages.map((img, i) => (
+               <div key={i} style={{ position: "relative", flexShrink: 0 }}>
+                 <ImagePreview key={img.previewUrl} src={img.previewUrl}>
+@@ -2061,11 +2103,19 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
+                 </button>
+               </div>
+             ))}
++            {compressionNotice && (
++              <span className="db-image-compress-pill" role="status">
++                {compressionNotice}
++              </span>
++            )}
+           </div>
+         )}
+ 
+         {/* Main input */}
+-        <div style={{ position: "relative", minWidth: 0 }}>
++        <div
++          className={compact ? undefined : "db-composer-shell"}
++          style={{ position: "relative", minWidth: 0 }}
++        >
+           {historyMenuOpen && !extensionUiOpen && inputHistory.length > 0 && (
+             <div
+               ref={historyMenuRef}
+@@ -2499,24 +2549,59 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
+               </div>
+             );
+           })()}
++          {!compact && contextHeader}
++          {(() => {
++            const sendInEditorRow = compact || (isMobile && isStreaming);
++            const sendActionNode = (
++              <ComposerActions
++                streaming={isStreaming && !bashMode}
++                compact={compact}
++                isMobile={isMobile}
++                inEditorRow={sendInEditorRow}
++                useCtrlEnter={enterSendMode === "ctrlEnter"}
++                canSend={Boolean(value.trim()) || attachedImages.length > 0}
++                canQueue={canQueueStreamingMessage}
++                canOpenSideChat={Boolean(value.trim()) && attachedImages.length === 0}
++                onSend={handleSend}
++                onQueue={sendQueued}
++                showSteer={Boolean(onSteer)}
++                showFollowUp={Boolean(onFollowUp)}
++                onSideChat={onSideChat ? sendToSideChat : undefined}
++              />
++            );
++
++            return (
+           <div
+-            className={stackedComposer ? undefined : "chat-composer-row"}
++            className={compact
++              ? (stackedComposer ? "chat-composer" : "chat-composer-row chat-composer")
++              : (stackedComposer ? "chat-composer db-agy-composer" : "chat-composer-row chat-composer db-agy-composer")}
++            data-state={compact ? undefined : bashMode ? "bash" : undefined}
+             style={{
+               minWidth: 0,
+               display: "flex",
+-              flexDirection: stackedComposer ? "column" : "row",
+-              gap: 8,
+-              alignItems: stackedComposer ? "stretch" : "center",
++              flexDirection: "column",
++              gap: compact ? 8 : 6,
++              alignItems: "stretch",
+               background: "var(--bg)",
+               border: compact ? "none" : `1px solid ${bashMode ? "var(--tool-bg)" : isStreaming && (onSteer || onFollowUp)
+                 ? "rgba(234,179,8,0.4)"
+                 : "color-mix(in srgb, var(--border) 70%, transparent)"}`,
+-              borderRadius: compact ? 0 : 14,
+-              padding: compact ? 0 : isMobile ? "6px 6px 6px 12px" : "10px 10px 10px 14px",
++              borderRadius: compact ? 0 : 22,
++              padding: compact ? 0 : isMobile ? "8px 8px 6px 12px" : "10px 10px 8px 14px",
+               boxShadow: compact ? "none" : "0 1px 2px rgba(15,23,42,0.04), 0 8px 24px -12px rgba(15,23,42,0.10)",
+               transition: "border-color 0.15s, background 0.15s, box-shadow 0.15s",
+             } as React.CSSProperties}
+           >
++          <div
++            className="chat-composer-editor"
++            style={{
++              minWidth: 0,
++              display: "flex",
++              flexDirection: sendInEditorRow ? "column" : "row",
++              gap: 8,
++              alignItems: sendInEditorRow ? "stretch" : "flex-end",
++            }}
++          >
+           <textarea
+             ref={textareaRef}
+             className="chat-input-textarea"
+@@ -2565,7 +2650,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
+             }
+             rows={1}
+             style={{
+-              flex: stackedComposer ? "none" : 1,
++              flex: 1,
+               minWidth: 0,
+               width: "100%",
+               background: "none",
+@@ -2576,137 +2661,33 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
+               fontSize: "var(--chat-content-font-size, 14px)",
+               lineHeight: 1.6,
+               fontFamily: "inherit",
+-              minHeight: compact ? 96 : 24,
++              minHeight: compact ? 96 : isMobile ? 42 : 52,
+               maxHeight: COMPOSER_MAX_HEIGHT,
+               overflowX: "hidden",
+               overflowY: "hidden",
+             }}
+           />
+-
+-          {isStreaming && !bashMode ? (
+-            <div style={{ display: "flex", alignItems: "stretch", gap: 6, flexShrink: 0, alignSelf: "flex-end" }}>
+-              {onSideChat && (
+-                <button
+-                  type="button"
+-                  onClick={sendToSideChat}
+-                  disabled={!value.trim() || attachedImages.length > 0}
+-                  title={t("chat.sideChatHint")}
+-                  aria-label={t("chat.sideChat")}
+-                  className={`bg-transparent ${value.trim() && !attachedImages.length ? "cursor-pointer text-text-muted hover:bg-bg-hover hover:text-text" : "cursor-not-allowed text-text-dim"}`}
+-                  style={{
+-                    width: 38,
+-                    display: "grid", placeItems: "center",
+-                    padding: 0,
+-                    border: "1px solid var(--border)",
+-                    borderRadius: 8,
+-                  }}
+-                >
+-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+-                    <path d="M21 12a8 8 0 0 1-8 8H5.5a2 2 0 0 1-1.4-3.4A8 8 0 1 1 21 12z" /><path d="M13 8.5v7M9.5 12h7" />
+-                  </svg>
+-                </button>
+-              )}
+-              {onSteer && (
+-                <button
+-                  onClick={() => sendQueued("steer")}
+-                  disabled={!canQueueStreamingMessage}
+-                  title={t("chat.steerHint")}
+-                  aria-label={t("chat.steer")}
+-                  style={{
+-                    display: "flex", alignItems: "center", gap: 5,
+-                    padding: "7px 12px",
+-                    background: canQueueStreamingMessage ? "rgba(234,179,8,0.12)" : "none",
+-                    border: "1px solid rgba(234,179,8,0.35)",
+-                    borderRadius: 8,
+-                    color: canQueueStreamingMessage ? "rgba(180,130,0,1)" : "var(--text-dim)",
+-                    cursor: canQueueStreamingMessage ? "pointer" : "not-allowed",
+-                    fontSize: 13, fontWeight: 600, letterSpacing: "-0.01em",
+-                  }}
+-                >
+-                  <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+-                    <path d="M5 1 L9 5 L5 9" /><line x1="1" y1="5" x2="9" y2="5" />
+-                  </svg>
+-                  <span className="chat-composer-run-label">{t("chat.steer")}</span>
+-                </button>
+-              )}
+-              {onFollowUp && (
+-                <button
+-                  onClick={() => sendQueued("followup")}
+-                  disabled={!canQueueStreamingMessage}
+-                  title={`${t("chat.followUpHint")} (${enterSendMode === "ctrlEnter" ? "Ctrl/Cmd+" : ""}Alt/Option+Enter)`}
+-                  aria-label={t("chat.followUp")}
+-                  aria-keyshortcuts={enterSendMode === "ctrlEnter" ? "Control+Alt+Enter Meta+Alt+Enter" : "Alt+Enter"}
+-                  style={{
+-                    display: "flex", alignItems: "center", gap: 5,
+-                    padding: "7px 12px",
+-                    background: canQueueStreamingMessage ? "rgba(129,140,248,0.12)" : "none",
+-                    border: "1px solid rgba(129,140,248,0.35)",
+-                    borderRadius: 8,
+-                    color: canQueueStreamingMessage ? "rgba(99,102,241,1)" : "var(--text-dim)",
+-                    cursor: canQueueStreamingMessage ? "pointer" : "not-allowed",
+-                    fontSize: 13, fontWeight: 600, letterSpacing: "-0.01em",
+-                  }}
+-                >
+-                  <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+-                    <line x1="5" y1="1" x2="5" y2="6" /><polyline points="2.5 3.5 5 1 7.5 3.5" />
+-                    <line x1="2" y1="9" x2="8" y2="9" />
+-                  </svg>
+-                  <span className="chat-composer-run-label">{t("chat.followUp")}</span>
+-                </button>
+-              )}
+-            </div>
+-          ) : (
+-            <button
+-              onClick={handleSend}
+-              disabled={!value.trim() && !attachedImages.length}
+-              title={t("chat.send")}
+-              aria-label={t("chat.send")}
+-              style={{
+-                flexShrink: 0,
+-                alignSelf: "flex-end",
+-                display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+-                // Mobile: icon-only so the placeholder and draft keep the width.
+-                ...(isMobile ? { width: 36, height: 36, padding: 0 } : { padding: "7px 14px" }),
+-                background: (value.trim() || attachedImages.length) ? "var(--accent)" : "var(--bg-panel)",
+-                border: "none",
+-                borderRadius: 8,
+-                color: (value.trim() || attachedImages.length) ? "var(--accent-contrast)" : "var(--text-dim)",
+-                cursor: (value.trim() || attachedImages.length) ? "pointer" : "not-allowed",
+-                fontSize: 13,
+-                fontWeight: 600,
+-                letterSpacing: "-0.01em",
+-                boxShadow: (value.trim() || attachedImages.length) ? "0 1px 3px color-mix(in srgb, var(--accent) 25%, transparent)" : "none",
+-                transition: "background 0.15s, box-shadow 0.15s",
+-              }}
+-            >
+-              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+-                <line x1="2" y1="7" x2="11" y2="7" />
+-                <polyline points="7.5 3 12 7 7.5 11" />
+-              </svg>
+-              {!isMobile && t("chat.send")}
+-            </button>
+-          )}
++          {sendInEditorRow && sendActionNode}
+           </div>
+-        </div>
+ 
+         {/* Bash mode status label */}
+         {bashMode && (
+-          <div className="text-xs px-2 py-1" style={{ color: bashExcluded ? "var(--text-muted)" : "var(--accent)", marginTop: 4 }}>
++          <div className="text-xs px-2 py-1" style={{ color: bashExcluded ? "var(--text-muted)" : "var(--accent)", marginTop: 2 }}>
+              {t("chat.shell")} · {bashExcluded ? t("chat.outputLocal") : t("chat.outputModel")}
+           </div>
+         )}
+ 
+-        {/* Bottom bar: left | center (context) | right */}
++        {/* Bottom bar: left | center (context) | right + send */}
+         {!compact && <div className="chat-input-controls" style={{
+-          marginTop: isMobile ? 4 : 8,
++          marginTop: 2,
+           display: isMobile ? "grid" : "flex",
+-          gridTemplateColumns: isMobile ? "minmax(0, 1fr) auto" : undefined,
++          gridTemplateColumns: isMobile ? (isStreaming ? "minmax(0, 1fr) auto" : "minmax(0, 1fr) auto auto") : undefined,
+           alignItems: "center",
+           gap: 6,
+         }}>
+ 
+-          {/* LEFT: attach + model selector (idle) or steer/followup toggle (streaming) */}
+-          <div style={{ flex: isMobile ? "1 1 auto" : "0 0 auto", minWidth: 0, display: "flex", alignItems: "center", gap: 2 }}>
++          {/* LEFT: attach + model selector */}
++          <div style={{ flex: isMobile ? "1 1 auto" : "0 1 auto", minWidth: 0, display: "flex", alignItems: "center", gap: 2 }}>
+             <button
+               onClick={() => fileInputRef.current?.click()}
+              title={t("chat.attachFiles")}
+@@ -2861,9 +2842,14 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
+                     <line x1="8" y1="21" x2="11" y2="21" />
+                   </svg>
+                   {(!isMobile || controlsMenuOpen) && <span style={{ whiteSpace: "nowrap" }}>{thinkingDisplayLabel}</span>}
++                  {(!isMobile || controlsMenuOpen) && (
++                    <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--text-dim)", flexShrink: 0 }} aria-hidden="true">
++                      <polyline points="2 3.5 5 6.5 8 3.5" />
++                    </svg>
++                  )}
+                 </button>
+                 {thinkingDropdownOpen && (
+-                  <div className="motion-open-up" style={{
++                  <div className="motion-open-up db-agy-menu" style={{
+                     position: "absolute", bottom: "calc(100% + 6px)",
+                     ...(isMobile ? { left: 0 } : { right: 0 }),
+                     zIndex: 100, background: "var(--bg)", border: "1px solid var(--border)",
+@@ -2919,7 +2905,15 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
+                 )}
+               </div>
+             )}
+-            {!isStreaming && onToolPresetChange && (
++            {chatOnly ? (
++              <ChatAccessMenu
++                access={chatAccess}
++                onToggleUnlocked={onToggleChatUnlocked}
++                isMobile={isMobile}
++                controlsMenuOpen={controlsMenuOpen}
++                controlSize={controlSize}
++              />
++            ) : !isStreaming && onToolPresetChange && (
+               <div ref={toolDropdownRef} style={{
+                 // On a phone the menu opens from the strip's right edge, not
+                 // the button's: its preset descriptions are wider than the room
+@@ -2958,9 +2952,14 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
+                     <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+                   </svg>
+                   {(!isMobile || controlsMenuOpen) && <span style={{ whiteSpace: "nowrap" }}>{toolPresetLabel}</span>}
++                  {(!isMobile || controlsMenuOpen) && (
++                    <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--text-dim)", flexShrink: 0 }} aria-hidden="true">
++                      <polyline points="2 3.5 5 6.5 8 3.5" />
++                    </svg>
++                  )}
+                 </button>
+                 {toolDropdownOpen && (
+-                  <div className="motion-open-up" style={{
++                  <div className="motion-open-up db-agy-menu" style={{
+                     position: "absolute",
+                     bottom: "calc(100% + 6px)",
+                     right: 0,
+@@ -3158,7 +3157,13 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
+             </div>
+           </div>
+ 
++          {!sendInEditorRow && sendActionNode}
+         </div>}
++          <ComposerEffectsSlot />
++          </div>
++            );
++          })()}
++        </div>
+       </div>
+     </fieldset>
+   );
+diff --git a/components/ChatWindow.tsx b/components/ChatWindow.tsx
+index 2e2d9645..d4813a77 100644
+--- a/components/ChatWindow.tsx
++++ b/components/ChatWindow.tsx
+@@ -1,5 +1,6 @@
+ "use client";
+ import type { Translate } from "@/lib/i18n/types";
++import { APP_VERSION_DISPLAY, PRODUCT_NAME } from "@/lib/branding";
+ import { registerAbortHandler } from "@/hooks/useKeyboardShortcuts";
+ import { isHiddenRelation, SIDE_BOUNDARY_MESSAGE_TYPE } from "@/lib/session-family";
+ import Image from "next/image";
+@@ -13,6 +14,7 @@ import type {
+   ExtensionUiRequest,
+   SessionInfo,
+   SessionTreeNode,
++  SessionWorkspaceKind,
+   ToolResultMessage,
+   UserMessage,
+ } from "@/lib/types";
+@@ -49,6 +51,7 @@ import { GetStarted } from "./GetStarted";
+ import { lastSeenNoModels, recordModelAvailability, showsModelOnboarding } from "@/lib/model-onboarding";
+ import { ChatMinimap, useMessageRefs } from "./ChatMinimap";
+ import { MobileMinimap } from "./MobileMinimap";
++import { ConversationFind } from "./ConversationFind";
+ import { QuoteSelectionPopover } from "./QuoteSelectionPopover";
+ import { ExtensionHeader, ExtensionStatusBar } from "./ExtensionStatusBar";
+ import { AnsiText } from "./AnsiText";
+@@ -60,6 +63,9 @@ import { PluginUiCard, showsPluginUiCard } from "./PluginUiCard";
+ import { useI18n } from "@/hooks/useI18n";
+ import { phaseLabel } from "@/lib/chat-phase-label";
+ import { useAgentSession, type AgentEndInfo, type NewSessionChoices } from "@/hooks/useAgentSession";
++import { useDartBinChatWorkspace, useDartBinChatWorkspaceAccess } from "@/hooks/useDartBinChatWorkspace";
++import { ChatShellPrompt } from "./ChatShellPrompt";
++import { useArtifactPublisher } from "@/hooks/useArtifactPublisher";
+ import { useTranscriptScroll, type TranscriptScroll } from "@/hooks/useTranscriptScroll";
+ import type { NoticeItem } from "@/lib/notice-queue";
+ import { selectHasStreamingContent, selectIsStreaming, selectStreamingMessage, useStreamingSelector } from "@/hooks/useStreamingSelector";
+@@ -95,6 +101,7 @@ import { useTerminalColumns } from "@/hooks/useTerminalColumns";
+ 
+ interface Props {
+   session: SessionInfo | null;
++  workspaceKind?: SessionWorkspaceKind;
+   searchTarget?: { sessionId: string; entryId: string; blockIndex?: number } | null;
+   onSearchTargetHandled?: (target: { sessionId: string; entryId: string }) => void;
+   initialScrollPosition?: ChatScrollPosition | null;
+@@ -346,9 +353,11 @@ function scrollParent(element: HTMLElement): HTMLElement | null {
+ let composerFocusedOnPageLoad = false;
+ const noop = () => {};
+ 
+-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, mobileMinimapOpen = false, onMobileMinimapClose, onSideSession, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenFile, onFilesUploaded, onOpenSubagent, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
++export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, mobileMinimapOpen = false, onMobileMinimapClose, onSideSession, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenFile, onFilesUploaded, onOpenSubagent, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
+   const { t } = useI18n();
+   const isMobile = useIsMobile();
++  const chatWorkspace = useDartBinChatWorkspace(session, workspaceKind, newSessionCwd);
++  const { chatOnly, attachmentCwd, messageCwd, composerCwd } = chatWorkspace;
+   const completionNotificationsEnabled = !isHiddenRelation(session?.relation);
+ 
+   // A page load puts the caret in the main composer once it renders, as pi's TUI editor has
+@@ -438,10 +447,12 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
+     dismissCompactError,
+     handleRecallQueue,
+     handleBuiltinSlashCommand,
+-    handleToolPresetChange, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadSlashCommands, requestArgumentCompletions, loadAllModels,
++    handleToolPresetChange, handleChatAccessRebuilt, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadSlashCommands, requestArgumentCompletions, loadAllModels,
+     loadContext, activeLeafId,
+   } = useAgentSession({
+     session, sessionRunning, newSessionCwd, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd: wrappedOnAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onSideSession,
++    chatWorkspace: chatOnly,
++    isChatUnlocked: chatWorkspace.isUnlocked,
+     modelsRefreshKey, chatInputRef, onSessionStatsPanelOpen, onOpenSettings, t,
+     ...toolbarReports,
+     onPromptSent: anchorSentPrompt,
+@@ -466,7 +477,20 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
+   const isStreaming = useStreamingSelector(streamingStore, selectIsStreaming);
+   const hasStreamingContent = useStreamingSelector(streamingStore, selectHasStreamingContent);
+   const getStreamingMessage = useCallback(() => streamingStore.getState().streamingMessage, [streamingStore]);
++
++  useArtifactPublisher(
++    session?.id ?? sessionIdRef.current,
++    messages,
++    getStreamingMessage(),
++    (text) => { void handleSend(text); },
++    // A preview's `sendPrompt` only fills the composer; the user sends it.
++    chatInputRef ? (text) => chatInputRef.current?.insertText(text) : undefined,
++  );
+   const sessionBusy = agentRunning || bashRunning;
++  const { access: chatAccess, needsShell: chatNeedsShell, toggleUnlocked, allowShell } =
++    useDartBinChatWorkspaceAccess(chatWorkspace, {
++      isNew, sessionBusy, messages, onRebuilt: handleChatAccessRebuilt, addNotice, send: handleSend,
++    });
+   // An extension's dialog, panel or claimed web card waits on the person. In pi's TUI it holds the
+   // keys meanwhile, so Esc is its own (cancel, or a long-lived component's own use) and never
+   // reaches the editor's interrupt. Esc outside it here stops nothing; Stop still does.
+@@ -841,12 +865,12 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
+   // working directory and mentioned (lib/chat-drop.ts). The composer's attach
+   // button takes the same path, for phones that cannot drop files.
+   const dropTarget = useMemo<ChatDropTarget>(() => ({
+-    cwd: session?.cwd ?? newSessionCwd,
++    cwd: attachmentCwd,
+     composerRef: chatInputRef,
+     addNotice,
+     t,
+     onFilesUploaded,
+-  }), [addNotice, chatInputRef, newSessionCwd, onFilesUploaded, session?.cwd, t]);
++  }), [addNotice, attachmentCwd, chatInputRef, onFilesUploaded, t]);
+ 
+   const onDrop = useCallback((items: DroppedItem[], session?: SessionReferenceTarget, mention?: string) => {
+     dropIntoChat(items, dropTarget, session, mention);
+@@ -943,7 +967,6 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
+       root.style.removeProperty("--chat-scrollbar");
+     };
+   }, [scrollContainerRef, transcriptShown]);
+-  const messageCwd = session?.cwd ?? newSessionCwd ?? undefined;
+   const webCardSessionId = session?.id;
+   const webCards = useWebCards(webCardSessionId, messageCwd, webCardsRevision);
+   const webCardContext = useMemo<WebCardContextValue | null>(() => (
+@@ -1091,7 +1114,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
+       onDismissCompactError={dismissCompactError}
+       compactResult={compactResult}
+       toolPreset={toolPreset}
+-      onToolPresetChange={(session && !isHiddenRelation(session.relation)) || isNew ? handleToolPresetChange : undefined}
++      onToolPresetChange={!chatOnly && ((session && !isHiddenRelation(session.relation)) || isNew) ? handleToolPresetChange : undefined}
++      chatOnly={chatOnly}
++      chatAccess={chatAccess}
++      onToggleChatUnlocked={toggleUnlocked}
+       thinkingLevel={thinkingLevel}
+       isAutoThinkingSelection={isAutoThinkingSelection}
+       onThinkingLevelChange={session || isNew ? handleThinkingLevelChange : undefined}
+@@ -1114,8 +1140,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
+       onSoundToggle={onSoundToggle}
+       onAudioUnlock={unlockAudio}
+       draftKey={session?.id ?? newSessionDraftKey ?? undefined}
+-      cwd={session?.cwd ?? newSessionCwd}
++      cwd={composerCwd}
+       onAttachFiles={onAttachFiles}
++      contextHeader={isEmptyNew && !panel ? newSessionContextBar : undefined}
+     />
+   );
+ 
+@@ -1146,6 +1173,25 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
+       onDragLeave={handleDragLeave}
+       onDrop={handleDrop}
+     >
++      {!panel && (
++        <ConversationFind
++          contentRef={messageContentRef}
++          scopeKey={`${session?.id ?? newSessionDraftKey ?? ""}:${activeLeafId}`}
++          onReveal={() => setVisibleCount((count) => Math.max(count, messages.length))}
++          hasEarlier={hasEarlierMessages}
++          busy={sessionBusy || loading}
++          onLoadEarlier={async () => {
++            if (!session?.id || !historyCursor || loadingOlderRef.current || sessionBusy) return;
++            loadingOlderRef.current = true;
++            try {
++              const context = await loadContext(session.id, activeLeafId, historyCursor, { tail: 200 });
++              if (context) setVisibleCount((count) => count + context.messages.length);
++            } finally {
++              loadingOlderRef.current = false;
++            }
++          }}
++        />
++      )}
+       {isDragOver && (
+         <div className="pointer-events-none absolute inset-0 z-50 flex animate-[drop-zone-in_0.15s_ease_both] items-center justify-center bg-[rgba(37,99,235,0.06)] backdrop-blur-[1px]">
+           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+@@ -1221,7 +1267,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
+           // so it shows its scrollbar instead of hiding it behind the minimap (#788).
+           // A stable gutter keeps the centred column from shifting when a short
+           // session grows past one screen. Process details' sticky header offsets `pt-4`.
+-          className="scrollbar-subtle min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-4 [scrollbar-gutter:stable]"
++          className="chat-scroll-container scrollbar-subtle min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-4 [scrollbar-gutter:stable]"
+           style={{ visibility: pendingScrollRestore ? "hidden" : undefined }}
+         >
+           <div style={{ minWidth: 0, padding: `0 ${CHAT_COLUMN_PADDING}px` }}>
+@@ -1570,6 +1616,13 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
+             composer's left edge (.new-session-brand, .new-session-meta and
+             .new-session-context in app/globals.css; the side padding and
+             width are inline here). */}
++        {chatNeedsShell && chatAccess && (
++          <ChatShellPrompt
++            busy={chatAccess.busy}
++            error={chatAccess.error}
++            onAllow={allowShell}
++          />
++        )}
+         {isEmptyNew && (
+           <div className="new-session-hero" style={{ paddingLeft: 16, paddingRight: isMobile ? 16 : 52 }}>
+             <div className="new-session-hero-inner" style={{ maxWidth: "var(--chat-content-max-width, 820px)" }}>
+@@ -1580,21 +1633,18 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
+                   model={{ onOpenModelsSettings: (target) => onOpenSettings?.("models", target) }}
+                 />
+               ) : (
+-                <>
+-                  <div className="new-session-brand">
+-                    <Image src="/icons/icon-192.png" width={40} height={40} alt="" priority className="new-session-logo" />
+-                    <div className="new-session-brand-text">
+-                      <span className="new-session-brand-name">Pi Web</span>
+-                      <span className="new-session-meta">
+-                        <span>web v{process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0"}</span>
+-                        <NewSessionUpdateLink label={(version) => t("appUpdate.releaseNotes", { version })} />
+-                        <span aria-hidden="true">·</span>
+-                        <span className="new-session-meta-pi">pi v{process.env.NEXT_PUBLIC_PI_VERSION ?? "0.0.0"}</span>
+-                      </span>
+-                    </div>
++                <div className="new-session-brand">
++                  <Image src="/icons/dartbin/icon-192.png" width={40} height={40} alt="" priority className="new-session-logo" />
++                  <div className="new-session-brand-text">
++                    <span className="new-session-brand-name">{PRODUCT_NAME}</span>
++                    <span className="new-session-meta">
++                      <span>v{APP_VERSION_DISPLAY}</span>
++                      {false && <NewSessionUpdateLink label={(version) => t("appUpdate.releaseNotes", { version })} />}
++                      <span aria-hidden="true">·</span>
++                      <span className="new-session-meta-pi">pi v{process.env.NEXT_PUBLIC_PI_VERSION ?? "0.0.0"}</span>
++                    </span>
+                   </div>
+-                  {newSessionContextBar}
+-                </>
++                </div>
+               )}
+             </div>
+           </div>
+diff --git a/hooks/useAgentSession.ts b/hooks/useAgentSession.ts
+index 212825ff..fcf7f88a 100644
+--- a/hooks/useAgentSession.ts
++++ b/hooks/useAgentSession.ts
+@@ -228,6 +228,10 @@ export interface UseAgentSessionOptions {
+   onNewSessionChoicesChange?: (choices: NewSessionChoices) => void;
+   /** The page's translator, for the notices the hook writes itself. */
+   t: Translate;
++  /** True when the session belongs to the non-project Chats workspace. */
++  chatWorkspace?: boolean;
++  /** Whether a folder chat currently has computer access unlocked. */
++  isChatUnlocked?: () => boolean;
+ }
+ 
+ // Session id -> user entry being edited. ChatWindow remounts per session, so a
+@@ -331,7 +335,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
+     session, newSessionCwd, newSessionDraftKey, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onSideSession,
+     modelsRefreshKey, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsPanelOpen,
+     onOpenSettings, onDebugSnapshotReaderChange, onPromptSent, onStreamOutput,
++    chatWorkspace = false, isChatUnlocked,
+   } = opts;
++  const createdCwdRef = useRef<string | null>(null);
+ 
+   const isNew = session === null && newSessionCwd !== null;
+   const initialChoices = isNew ? opts.initialNewSessionChoices ?? null : null;
+@@ -914,15 +920,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
+     onSessionCreated?.({
+       id: sid,
+       path: "",
+-      cwd: newSessionCwd,
++      cwd: createdCwdRef.current ?? newSessionCwd,
+       name: undefined,
+       created: new Date().toISOString(),
+       modified: new Date().toISOString(),
+       messageCount,
+       firstMessage,
+       transient: true,
++      workspaceKind: chatWorkspace ? "chat" : "project",
++      ...(chatWorkspace ? { chatFolder: true } : {}),
+     }, provisionalDraftKey);
+-  }, [isNew, newSessionCwd, newSessionDraftKey, onSessionCreated, opts.chatInputRef]);
++  }, [chatWorkspace, isNew, newSessionCwd, newSessionDraftKey, onSessionCreated, opts.chatInputRef]);
+ 
+   const ensureNewSession = useCallback(async () => {
+     if (sessionIdRef.current) return sessionIdRef.current;
+@@ -937,7 +945,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
+       if (selectedModel) setPendingModel(selectedModel);
+       // Undefined means the user never overrode the loadout: omit the field entirely
+       // so pi resolves settings.json defaultTools instead of being pinned to ours (#700).
+-      const toolNames = getToolNamesForPreset(toolPreset);
++      const toolNames = chatWorkspace ? undefined : getToolNamesForPreset(toolPreset);
+       sessionToolsPinnedRef.current = toolNames !== undefined;
+       const res = await fetch("/api/agent/new", {
+         method: "POST",
+@@ -962,10 +970,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
+       }
+       const result = await res.json() as {
+         sessionId: string;
++        cwd?: string;
+         model?: SelectedModel | null;
+         thinkingLevel?: ThinkingLevelOption;
+       };
+       const realId = result.sessionId;
++      createdCwdRef.current = result.cwd ?? null;
+       sessionIdRef.current = realId;
+       setCommandSessionId(realId);
+       applyNewSessionStartState(result, selectedModel, selectedThinkingLevel);
+@@ -978,7 +988,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
+     } finally {
+       ensuringNewSessionRef.current = null;
+     }
+-  }, [applyNewSessionStartState, isNew, newSessionCwd, toolPreset, newSessionModelOverrideRef, setPendingModel, thinkingLevelOverrideRef]);
++  }, [applyNewSessionStartState, chatWorkspace, isNew, newSessionCwd, toolPreset, newSessionModelOverrideRef, setPendingModel, thinkingLevelOverrideRef]);
+ 
+   // Opening the System or Tools panel may initialize an otherwise dormant
+   // session. This is deliberately a non-prompt command: it creates no message
+@@ -1821,6 +1831,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
+         restoreSubmission(message, images, composerDraftKey);
+         return;
+       }
++      if (chatWorkspace && !isChatUnlocked?.()) {
++        addNotice({ type: "error", message: translate("chat.chatOnlyNoShell") });
++        restoreSubmission(message, images, composerDraftKey);
++        return;
++      }
+       await executeBashRef.current?.(bashCmd, isExcluded);
+       return;
+     }
+@@ -1968,6 +1983,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
+   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
+     if (bashRunningRef.current) return;
+     const inputText = `${excludeFromContext ? "!!" : "!"}${command}`;
++    if (chatWorkspace && !isChatUnlocked?.()) {
++      addNotice({ type: "error", message: translate("chat.chatOnlyNoShell") });
++      restoreSubmission(inputText, undefined, composerDraftKey);
++      return;
++    }
+     bashRunningRef.current = true;
+     const startedAt = Date.now();
+     setPendingBash({ command, excludeFromContext, startedAt });
+@@ -2009,7 +2029,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
+       idleReadAfterBashRef.current = null;
+       if (idleRead) idleMessageReadsRef.current?.(idleRead);
+     }
+-  }, [addNotice, composerDraftKey, ensureEventsConnected, ensureNewSession, loadSession, promoteNewSession, restoreSubmission, session]);
++  }, [addNotice, chatWorkspace, composerDraftKey, ensureEventsConnected, ensureNewSession, isChatUnlocked, loadSession, promoteNewSession, restoreSubmission, session, translate]);
+   executeBashRef.current = executeBash;
+ 
+   // A `!` result held for the run's end (`PendingBash.result`): pi wrote it before the run
+@@ -2484,6 +2504,29 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
+     }
+   }, [applyExtensionDisplays, cancelEventStreamGrace, clearSlashCommands, closeEvents, dropExtensionUiRequests, loadTools, maintainEventsConnected, setToolPresetState, syncLiveModel]);
+ 
++  const handleChatAccessRebuilt = useCallback(async () => {
++    const sid = sessionIdRef.current;
++    if (!sid) return;
++    cancelEventStreamGrace();
++    closeEvents("set_tools");
++    dropExtensionUiRequests();
++    if (sessionPropIdRef.current === sid) maintainEventsConnected(sid);
++    clearSlashCommands();
++    applyExtensionDisplays({ extensionStatuses: [], extensionWidgets: [] });
++    try {
++      const [state] = await Promise.all([
++        sendAgentCommand<AgentStateResponse>(sid, { type: "get_state" }),
++        loadTools(sid),
++      ]);
++      if (sessionHookMountedRef.current && sessionIdRef.current === sid) {
++        setSystemPrompt(state.systemPrompt ?? "");
++        syncLiveModel(state);
++      }
++    } catch (e) {
++      console.error("Failed to refresh the chat after a change:", e);
++    }
++  }, [applyExtensionDisplays, cancelEventStreamGrace, clearSlashCommands, closeEvents, dropExtensionUiRequests, loadTools, maintainEventsConnected, syncLiveModel]);
++
+   // What a session read with its state (`loadSession(…, includeState)`) says is
+   // under way on the server: a run or command, a `!` command, a compaction. The
+   // mount and a hidden page's return show it the same way.
+@@ -2697,7 +2740,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
+     cancelEdit: editEntryId ? cancelEdit : undefined,
+     addNotice,
+     setNoticePaused,
+-    handleToolPresetChange, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadTools, loadSlashCommands, requestArgumentCompletions, loadAllModels, setActiveLeafId, setData, setMessages, loadContext,
++    handleToolPresetChange, handleChatAccessRebuilt, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadTools, loadSlashCommands, requestArgumentCompletions, loadAllModels, setActiveLeafId, setData, setMessages, loadContext,
+     dispatch, setAgentRunning, setForkingEntryId,
+     bashRunning, pendingBash,
+     // Subscriptions
+diff --git a/lib/agent-session-wrapper.ts b/lib/agent-session-wrapper.ts
+index 5a203155..428dc648 100644
+--- a/lib/agent-session-wrapper.ts
++++ b/lib/agent-session-wrapper.ts
+@@ -32,7 +32,7 @@ import { getProjectTrustStatus } from "./project-trust";
+ import { hasActiveSessionLivenessProvider } from "./session-liveness";
+ import type { SlashCommandInfo } from "@earendil-works/pi-coding-agent";
+ import type { AgentSessionLike, ExtensionUiContextLike, NavigateTreeOptions, ToolInfo } from "./pi-types";
+-import type { BlockingExtensionUiRequest, ExtensionUiRequest, ExtensionUiResponse, SessionMessageEntry } from "./types";
++import type { AgentTaskSnapshot, BlockingExtensionUiRequest, ExtensionUiRequest, ExtensionUiResponse, SessionMessageEntry } from "./types";
+ import { WebPluginHost } from "./web-plugins";
+ import { readSubagentSessionResources, SUBAGENT_CONTROL_TOOL_NAMES } from "./subagents";
+ import { hasSideMetadata } from "./side-session";
+@@ -373,6 +373,8 @@ export class AgentSessionWrapper {
+   // next stream miss that same event.
+   private listeners = new Set<EventListener>();
+   private activeToolEvents = new Map<string, ActiveToolEvents>();
++  /** Pinned start of the current run for the Tasks page; reset when the run ends. */
++  private taskRunStartedAt: number | null = null;
+   private completedToolEvents = new Map<string, SdkEvent<"tool_execution_end">>();
+   private pendingParallelToolCalls = new Set<string>();
+   /** Extension dialogs, custom UIs, widgets, statuses and web cards (`lib/extension-ui-host.ts`). */
+@@ -673,6 +675,39 @@ export class AgentSessionWrapper {
+     return this.suppressCompletionNotifications;
+   }
+ 
++  /** What the Tasks page shows of this session while it runs (`GET /api/agent/tasks`). */
++  getTaskSnapshot(): AgentTaskSnapshot {
++    const running = this.isRunning();
++    const waiting: AgentTaskSnapshot["waiting"] = [];
++    for (const request of this.ui.pendingUiRequests.values()) {
++      if (!isBlockingExtensionUiRequest(request)) continue;
++      const prompt = typeof (request as { title?: unknown }).title === "string" ? (request as { title: string }).title
++        : typeof (request as { message?: unknown }).message === "string" ? (request as { message: string }).message
++          : "";
++      waiting.push({ method: request.method, prompt });
++    }
++    let activity: AgentTaskSnapshot["activity"] = null;
++    if (running) {
++      const tools = [...this.activeToolEvents.values()];
++      const latest = tools[tools.length - 1]?.start as { toolName?: unknown } | undefined;
++      activity = this.inner.isCompacting ? { kind: "compacting" }
++        : this.inner.isRetrying ? { kind: "retrying" }
++          : latest && typeof latest.toolName === "string" ? { kind: "tool", name: latest.toolName }
++            : { kind: "thinking" };
++    }
++    if (running) this.taskRunStartedAt ??= Date.now();
++    else this.taskRunStartedAt = null;
++    return {
++      sessionId: this.sessionId,
++      running,
++      // Running before agent_start (MCP prepare, preflight): pin the start so it does not drift.
++      runStartedAt: this.taskRunStartedAt,
++      activity,
++      waiting,
++      lastRun: null,
++    };
++  }
++
+   /**
+    * What the debug panel shows of this wrapper: its fields and the SDK's plain getters, as
+    * counts, flags and times. Never send(): that moves the idle timer, waits for extensions and
+diff --git a/lib/rpc-manager.ts b/lib/rpc-manager.ts
+index 4482bf46..a7f647b4 100644
+--- a/lib/rpc-manager.ts
++++ b/lib/rpc-manager.ts
+@@ -16,6 +16,7 @@ import { realPathOrResolved } from "./paths";
+ import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
+ import { notifySessionComplete, notifySessionWaiting } from "./web-push";
+ import type {
++  AgentTaskSnapshot,
+   SessionEntry,
+   SessionInfo,
+   SessionMessageEntry,
+@@ -48,6 +49,7 @@ import { createSubagentController, getLiveSubagentStatus } from "./subagent-runt
+ import { isBuiltInSubagentsEnabled } from "./subagent-settings";
+ import { resolveShellTools } from "./powershell-settings";
+ import { CHAT_ONLY_RESOURCE_LOADER_OPTIONS, contextFilesSystemPrompt } from "./chat-only";
++import { applyChatUnlock, chatSessionSetup, isSessionChatUnlocked, needsChatFolder, resolveChatSessionCwd, validateChatUnlock } from "./dartbin/chat-session";
+ import { createExactSystemPromptExtension } from "./exact-system-prompt";
+ import { prepareGitBranchSource } from "./extension-frame";
+ import {
+@@ -423,6 +425,54 @@ export async function setRpcSessionTools(
+   return { session: started.session, sessionId: started.realSessionId, recreated: true };
+ }
+ 
++/**
++ * DartBin layer: let one chat use the user's computer, or take that back.
++ * Delegates validation and entry persistence to lib/dartbin/chat-session.ts.
++ */
++export async function setRpcChatUnlock(
++  sessionId: string,
++  sessionFile: string | undefined,
++  unlocked: boolean,
++): Promise<SetRpcSessionToolsResult> {
++  if (unlocked) validateChatUnlock("", true);
++  const existing = getRpcSession(sessionId);
++
++  if (!existing?.isAlive()) {
++    if (!sessionFile) throw refusal("Session not found", 404);
++    const pending = closingRpcSessionWait(sessionId) ?? getLocks().get(sessionId);
++    if (pending) {
++      await pending.catch(() => undefined);
++      return setRpcChatUnlock(sessionId, sessionFile, unlocked);
++    }
++    if (!existsSync(sessionFile)) {
++      invalidateSessionPathCache(sessionId);
++      invalidateSessionListCache();
++      throw refusal("Session not found", 404);
++    }
++    const manager = SessionManager.open(sessionFile, undefined);
++    applyChatUnlock(manager, unlocked);
++    invalidateSessionListCache();
++    const started = await startRpcSession(sessionId, sessionFile, undefined);
++    return { session: started.session, sessionId: started.realSessionId, recreated: false };
++  }
++
++  if (existing.isRunning()) throw new Error("Wait for the chat to finish first");
++  validateChatUnlock(existing.cwd, unlocked);
++  const entries = existing.inner.sessionManager.getEntries() as unknown as SessionEntry[];
++  if (isSessionChatUnlocked(existing.cwd, entries) === unlocked) {
++    return { session: existing, sessionId, recreated: false };
++  }
++  const persistedFile = existing.sessionFile && existsSync(existing.sessionFile)
++    ? existing.sessionFile
++    : undefined;
++  if (!persistedFile) throw new Error("Send a message first, then this chat can use the computer.");
++  applyChatUnlock(existing.inner.sessionManager, unlocked);
++  invalidateSessionListCache();
++  await existing.shutdown();
++  const started = await startRpcSession(sessionId, persistedFile, undefined);
++  return { session: started.session, sessionId: started.realSessionId, recreated: true };
++}
++
+ function runtimeMessageText(entry: SessionMessageEntry): string {
+   // A `!` command and the summaries pi keeps as entries of their own carry no message text.
+   if (!("content" in entry.message)) return "";
+@@ -549,6 +599,19 @@ export function getRunningRpcSessionIds(): string[] {
+   return [...ids];
+ }
+ 
++/** Live sessions for the Tasks page; sub-agent runs are reported by their parent. */
++export function getRpcTaskSnapshots(): AgentTaskSnapshot[] {
++  const snapshots: AgentTaskSnapshot[] = [];
++  for (const [sessionId, session] of getRegistry()) {
++    if (!session.isAlive() || session.hasSuppressedCompletionNotifications()) continue;
++    // A wrapper created before a hot reload (kept on globalThis) predates this method.
++    if (typeof session.getTaskSnapshot !== "function") continue;
++    const snapshot = session.getTaskSnapshot();
++    snapshots.push({ ...snapshot, sessionId: session.sessionId || sessionId });
++  }
++  return snapshots;
++}
++
+ /**
+  * The running sessions parked on an extension's dialog, a subset of
+  * getRunningRpcSessionIds(): same poll, so the sidebar can tell a run that needs
+@@ -750,11 +813,17 @@ export async function startRpcSession(
+     invalidateSessionManagerCache(sessionFile);
+     sessionManager = SessionManager.open(sessionFile, undefined);
+   } else {
+-    if (!cwd) throw new Error("cwd is required for a new session");
+-    sessionManager = SessionManager.create(cwd, undefined);
++    // DartBin layer: a new chat gets its own folder under the chat root.
++    // Avoid awaiting for non-chat sessions so locks.set() executes before returning.
++    const startCwd = needsChatFolder(cwd) ? await resolveChatSessionCwd(cwd) : cwd;
++    if (!startCwd) throw new Error("cwd is required for a new session");
++    sessionManager = SessionManager.create(startCwd, undefined);
+   }
+   const sessionCwd = sessionManager.getCwd();
+   const sessionEntries = sessionManager.getEntries();
++  // DartBin layer: a chat runs confined to its own folder; the bridge decides,
++  // this file only applies what it returns (lib/dartbin/chat-session.ts).
++  const chat = chatSessionSetup(sessionCwd, sessionEntries);
+   const hasPersistedSubagentSnapshot = sessionFile && hasSubagentResourceSnapshot(sessionEntries);
+   const subagentResources = sessionFile
+     ? readSubagentSessionResources(sessionEntries)
+@@ -820,7 +889,7 @@ export async function startRpcSession(
+       ? subagentLoadsResources
+         ? projectTrustReloadOptions(sessionCwd, agentDir)
+         : undefined
+-      : chatOnly
++      : chatOnly || chat.skipsProjectTrust
+         ? undefined
+         : projectTrustReloadOptions(sessionCwd, agentDir);
+     // Trusted only by the folder's decision, as `syncProjectTrust()` reads it: created trusted
+@@ -905,6 +974,8 @@ export async function startRpcSession(
+               exactSystemPrompt: subagentExactPrompt,
+             }),
+           }
++        : chat.isChat
++          ? chat.resourceLoaderOptions(builtins)
+         : chatOnly
+           ? { ...CHAT_ONLY_RESOURCE_LOADER_OPTIONS, extensionFactories: [exactSystemPromptExtension] }
+         : {
+@@ -1033,6 +1104,7 @@ export async function startRpcSession(
+         ? subagentToolOptions(subagentResources)
+         : toolsOption !== undefined ? { tools: toolsOption } : {}),
+     });
++    if (chat.isChat) chat.bind(inner);
+ 
+     // A pinned selection replaces only the coding tools of the SDK's initial loadout, which
+     // already holds the extension tools pi activates on registration and whatever
+@@ -1040,9 +1112,8 @@ export async function startRpcSession(
+     // Pi Web just like in the `pi` CLI.
+     if (!subagentResources && !chatOnly) {
+       const initialToolNames = inner.getActiveToolNames();
+-      inner.setActiveToolsByName(
+-        resolveActiveToolNames(inner, selectedToolNames ?? initialToolNames, initialToolNames),
+-      );
++      const activeToolNames = resolveActiveToolNames(inner, selectedToolNames ?? initialToolNames, initialToolNames);
++      inner.setActiveToolsByName(chat.isChat ? chat.restrictTools(inner, activeToolNames) : activeToolNames);
+     }
+ 
+     skillsBinding?.setActiveToolsGetter(() => inner.getActiveToolNames());
+diff --git a/lib/session-reader.ts b/lib/session-reader.ts
+index 5429037b..c6035eea 100644
+--- a/lib/session-reader.ts
++++ b/lib/session-reader.ts
+@@ -16,6 +16,7 @@ import { skillExpansionToCommand } from "./slash-display";
+ import { sessionReferencesAsMentions } from "./session-reference-block";
+ import { MAX_TOOL_RESULT_IMAGE_BYTES, TOOL_RESULT_IMAGE_MIMES } from "./tool-result-images";
+ import { resolveProject, type ProjectInfo } from "./worktree";
++import { isChatFolderPath, isChatWorkspacePath } from "./chat-workspace";
+ import { readSubagentRun, SUBAGENT_META_TYPE } from "./subagents";
+ import { readSideRelation } from "./side-session";
+ import { checkSessionMembership, listSessionsIncremental, scanSessionFileInfo, type ScannedSessionInfo } from "./session-list-scanner";
+@@ -163,14 +164,29 @@ export async function attachSessionProjectInfo(sessions: SessionInfo[]): Promise
+   const uniqueCwds = [...new Set(sessions.map((s) => s.cwd).filter(Boolean))];
+   const projectByCwd = new Map<string, ProjectInfo>();
+   await Promise.all(uniqueCwds.map(async (cwd) => {
++    if (isChatWorkspacePath(cwd)) return;
+     projectByCwd.set(cwd, await resolveProject(cwd));
+   }));
+ 
+   return sessions.map((session) => {
++    // A chat lives in the hidden chat workspace: no project, branch or
++    // worktree, and its own folder identity when it has one.
++    if (isChatWorkspacePath(session.cwd)) {
++      return {
++        ...session,
++        workspaceKind: "chat" as const,
++        ...(isChatFolderPath(session.cwd) ? { chatFolder: true } : {}),
++        projectRoot: undefined,
++        projectKey: undefined,
++        branch: undefined,
++        isWorktree: undefined,
++      };
++    }
+     const project = session.cwd ? projectByCwd.get(session.cwd) : undefined;
+     const projectRoot = project?.projectRoot ?? session.cwd;
+     return {
+       ...session,
++      workspaceKind: "project" as const,
+       projectRoot,
+       projectKey: projectIdentityKey(projectRoot),
+       ...(project?.branch ? { branch: project.branch } : {}),
+diff --git a/lib/terminal-manager.ts b/lib/terminal-manager.ts
+index ba03ec7f..f4f53d28 100644
+--- a/lib/terminal-manager.ts
++++ b/lib/terminal-manager.ts
+@@ -5,6 +5,7 @@ import { homedir } from "os";
+ import type { IPty } from "node-pty";
+ import { getPowerShellConfig } from "@earendil-works/pi-coding-agent";
+ import { samePath } from "./paths";
++import { resolveTerminalShell } from "./terminal-settings";
+ import type { DebugServerGlobal } from "./debug-types";
+ 
+ export type TerminalEvent =
+@@ -114,6 +115,20 @@ export function terminalShell(
+   }
+ }
+ 
++/**
++ * The shell a new terminal starts: the one picked in Settings › General ›
++ * Terminal when it is usable, else the platform default. An unavailable
++ * choice falls back rather than failing the terminal (Settings marks it).
++ */
++function preferredTerminalShell(): { file: string; args: string[] } {
++  try {
++    const preferred = resolveTerminalShell();
++    return { file: preferred.path, args: preferred.args };
++  } catch {
++    return terminalShell();
++  }
++}
++
+ function emit(record: TerminalRecord, event: TerminalEvent): void {
+   for (const listener of record.listeners) listener(event);
+ }
+@@ -164,7 +179,7 @@ export function createTerminal(cwd: string, cols: number, rows: number, id: stri
+       { cause: error },
+     );
+   }
+-  const shell = terminalShell();
++  const shell = preferredTerminalShell();
+   const pty = spawn(shell.file, shell.args, {
+     name: "xterm-256color",
+     cols: dimension(cols, 80),

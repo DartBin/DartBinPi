@@ -1,8 +1,8 @@
 {
   "repository": "agegr/pi-web",
-  "version": "0.22.2",
-  "tag": "v0.22.2",
-  "commit": "a2d252698c34400704c9bc3bb624ee6025475ed2",
+  "version": "0.23.0",
+  "tag": "v0.23.0",
+  "commit": "3e8d655b87823bc652154f357b269d9981085452",
   "source": "npm @agegr/pi-web (prebuilt .next) or the GitHub tag when source patches are needed",
   "role": "Web UI. Integrated as a release artifact; never merged into our source tree."
 }

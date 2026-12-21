@@ -8,3 +8,4 @@ public/preview-runtime/*.js text eol=lf
 *.patch text eol=lf
 *.sh text eol=lf
 *.mjs text eol=lf
+layer/files/** text eol=lf

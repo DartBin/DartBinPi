@@ -1,108 +1,550 @@
 {
-  "schemaVersion": 1,
-  "upstreamRepo": "abcwyc/pi-agent-desktop",
-  "upstreamRemote": "upstream",
-  "note": "Boundary between this fork and its upstream. Upstream here is abcwyc/pi-agent-desktop, which is itself a deep fork of agegr/pi-web and already carries the pi-web sync machinery (scripts/fork-ownership.json, scripts/upstream-css-baseline.*, components/fork-extractions.test.mjs, .github/workflows/component-updates.yml). That machinery describes abcwyc <-> pi-web and is NOT ours: editing any of it would conflict on every upstream merge, so we leave it byte-identical and keep our own boundary in this file. Our rule: the visual layer is a stylesheet we own, imported last; upstream files are touched only for the small declared hooks listed below (the theme import, the startup model refresh call). Do not run .github/workflows/component-updates.yml in this repository — it merges pi-web release tags, which would bypass our upstream; our sync path is merging upstream/main instead.",
+  "schemaVersion": 3,
+  "upstreamRepo": "agegr/pi-web",
+  "upstreamPin": "vendor/pi-web.pin",
+  "assetsDir": "layer/assets",
+  "filesDir": "layer/files",
+  "patchDir": "layer/patches",
+  "assetOverrides": [
+    "app/favicon.ico"
+  ],
+  "patchGroups": {
+    "01-branding-build.patch": 15,
+    "02-shell-workspace.patch": 11,
+    "03-chat-composer.patch": 9,
+    "04-artifacts-preview.patch": 2,
+    "05-relay-remote.patch": 5,
+    "06-models-plugins.patch": 10
+  },
+  "maxUpstreamFiles": 53,
+  "maxUpstreamTextFiles": 52,
+  "maxUpstreamHunks": 263,
+  "note": "Three-layer public overlay on pinned upstream agegr/pi-web releases: binary assets live in layer/assets/, new DartBin text files live in layer/files/ as a real source tree, and only surgical upstream hooks live in layer/patches/*.patch (grouped by subsystem). Local release bridges stay behind public slots so .dartbin-local modifies zero upstream files.",
   "upstreamOwnedNeverEdit": [
     "app/globals.css",
     "app/settings.css",
-    "app/native-theme.css",
-    "docs/native-theme.md",
-    "scripts/fork-ownership.json",
-    "scripts/upstream-css-baseline.mjs",
-    "scripts/upstream-css-baseline.json",
-    "components/fork-extractions.test.mjs"
+    "lib/i18n/messages/en.ts",
+    "lib/i18n/messages/zh-CN.ts",
+    "lib/i18n/messages/zh-TW.ts",
+    "lib/i18n/messages/ko.ts",
+    "lib/i18n/messages/ru.ts",
+    ".gitignore",
+    "AGENTS.md",
+    "public/icons/catppuccin/README.md"
+  ],
+  "forbiddenInPublicPatch": [
+    "scripts/dartbin-layer.mjs",
+    "scripts/dartbin-ownership.json",
+    "scripts/dartbin-theme.test.mjs",
+    "vendor/pi-web.pin",
+    "vendor/pi.pin",
+    "vendor/pi-agent-desktop.pin",
+    "docs/agents/dartbin-layers.md"
+  ],
+  "localAllowedModifyPrefixes": [
+    "app/dartbin-",
+    "components/dartbin/",
+    "lib/dartbin/",
+    "public/icons/dartbin/"
   ],
   "dartbinOwnedPaths": [
     "app/dartbin-theme.css",
     "app/api/versions/route.ts",
     "app/api/versions/route.test.mjs",
     "components/dartbin/MaterialIcon.tsx",
+    "components/dartbin/ComposerEffectsSlot.tsx",
     "public/fonts/material-symbols-rounded.woff2",
+    "lib/dartbin/fork-locale.ts",
     "lib/dartbin/startup-model-refresh.ts",
     "scripts/dartbin-ownership.json",
+    "scripts/dartbin-layer.test.mjs",
     "scripts/dartbin-theme.test.mjs"
   ],
   "upstreamFilesWeTouch": [
     {
+      "path": "app/api/agent/new/route.ts",
+      "patch": "03-chat-composer.patch",
+      "subsystem": "chat-workspace",
+      "hunks": 5,
+      "change": "routes new chat workspace sessions through DartBin chat-session policy",
+      "why": "routes new chat workspace sessions through DartBin chat-session policy",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "app/api/app-update/route.ts",
+      "patch": "01-branding-build.patch",
+      "subsystem": "branding-updates",
+      "hunks": 2,
+      "change": "disables upstream web auto-update path in favor of signed DartBin desktop updates",
+      "why": "disables upstream web auto-update path in favor of signed DartBin desktop updates",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "app/api/models/refresh/route.ts",
+      "patch": "06-models-plugins.patch",
+      "subsystem": "model-refresh",
+      "hunks": 2,
+      "change": "exposes startup/on-demand model catalog refresh hooks",
+      "why": "exposes startup/on-demand model catalog refresh hooks",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "app/api/open-in-explorer/route.ts",
+      "patch": "03-chat-composer.patch",
+      "subsystem": "desktop-native",
+      "hunks": 2,
+      "change": "supports desktop open/reveal behavior and local access guards",
+      "why": "supports desktop open/reveal behavior and local access guards",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "app/api/plugins/check/route.ts",
+      "patch": "06-models-plugins.patch",
+      "subsystem": "magpie-plugins",
+      "hunks": 3,
+      "change": "allows global/featured plugins (Magpie) without a project cwd and preserves relative local packages",
+      "why": "allows global/featured plugins (Magpie) without a project cwd and preserves relative local packages",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "app/api/plugins/route.test.mjs",
+      "patch": "06-models-plugins.patch",
+      "subsystem": "magpie-plugins",
+      "hunks": 1,
+      "change": "allows global/featured plugins (Magpie) without a project cwd and preserves relative local packages",
+      "why": "allows global/featured plugins (Magpie) without a project cwd and preserves relative local packages",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "app/api/plugins/route.ts",
+      "patch": "06-models-plugins.patch",
+      "subsystem": "magpie-plugins",
+      "hunks": 7,
+      "change": "allows global/featured plugins (Magpie) without a project cwd and preserves relative local packages",
+      "why": "allows global/featured plugins (Magpie) without a project cwd and preserves relative local packages",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "app/api/push/subscribe/route.ts",
+      "patch": "05-relay-remote.patch",
+      "subsystem": "relay-remote",
+      "hunks": 2,
+      "change": "tracks paired relayDevice ownership on web push subscriptions",
+      "why": "tracks paired relayDevice ownership on web push subscriptions",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "app/favicon.ico",
+      "assetOverride": true,
+      "subsystem": "branding-pwa",
+      "hunks": 0,
+      "change": "uses DartBin icons, product name, and offline/service-worker precache paths",
+      "why": "uses DartBin icons, product name, and offline/service-worker precache paths",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
       "path": "app/layout.tsx",
+      "patch": "01-branding-build.patch",
+      "subsystem": "theme-branding",
+      "hunks": 3,
       "change": "one import line: ./dartbin-theme.css, immediately after ./native-theme.css",
       "why": "cascade order is the whole mechanism — the layer must load after both upstream stylesheets and after abcwyc's native theme",
       "guard": "scripts/dartbin-theme.test.mjs"
     },
     {
-      "path": "components/ChatInput.tsx",
-      "change": "the attach button and the whole settings row moved inside the composer card; Send is a shared element rendered in the footer on wide screens and in the editor on narrow ones; Material Symbols replace the hand-drawn composer SVGs",
-      "why": "Antigravity-style input card: one pill surface holding the editor and its footer",
-      "guard": "scripts/dartbin-theme.test.mjs, components/ChatInput*.test.mjs"
+      "path": "app/login/page.tsx",
+      "patch": "01-branding-build.patch",
+      "subsystem": "branding-pwa",
+      "hunks": 2,
+      "change": "uses DartBin icons, product name, and offline/service-worker precache paths",
+      "why": "uses DartBin icons, product name, and offline/service-worker precache paths",
+      "guard": "scripts/dartbin-layer.test.mjs"
     },
     {
-      "path": "components/ModelSelector.tsx",
-      "change": "toolbar variant uses a Material Symbols chevron and a four-point sparkle icon",
-      "why": "the model chip in the input footer should read like the reference's model selector",
-      "guard": "components/ChatInput*.test.mjs"
+      "path": "app/manifest.test.mjs",
+      "patch": "01-branding-build.patch",
+      "subsystem": "branding-pwa",
+      "hunks": 1,
+      "change": "uses DartBin icons, product name, and offline/service-worker precache paths",
+      "why": "uses DartBin icons, product name, and offline/service-worker precache paths",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "app/manifest.webmanifest/route.ts",
+      "patch": "01-branding-build.patch",
+      "subsystem": "branding-pwa",
+      "hunks": 2,
+      "change": "uses DartBin icons, product name, and offline/service-worker precache paths",
+      "why": "uses DartBin icons, product name, and offline/service-worker precache paths",
+      "guard": "scripts/dartbin-layer.test.mjs"
     },
     {
       "path": "components/AppShell.tsx",
+      "patch": "02-shell-workspace.patch",
+      "subsystem": "shell-workspace",
+      "hunks": 46,
       "change": "the Settings button left the sidebar header for the sidebar footer (onOpenSettings prop)",
       "why": "Settings belongs at the bottom-left, where the dev indicator used to sit",
       "guard": "scripts/dartbin-theme.test.mjs"
     },
     {
-      "path": "components/SessionSidebar.tsx",
-      "change": "new onOpenSettings prop and one footer row rendering the Settings entry",
-      "why": "the sidebar owns its own chrome; the footer row has to live in it",
-      "guard": "scripts/dartbin-theme.test.mjs"
+      "path": "components/ChatInput.tsx",
+      "patch": "03-chat-composer.patch",
+      "subsystem": "composer",
+      "hunks": 19,
+      "change": "the attach button and the whole settings row moved inside the composer card; Send is a shared element rendered in the footer on wide screens and in the editor on narrow ones; Material Symbols replace the hand-drawn composer SVGs",
+      "why": "Antigravity-style input card: one pill surface holding the editor and its footer",
+      "guard": "scripts/dartbin-theme.test.mjs, components/ChatInput*.test.mjs"
     },
     {
-      "path": "components/AppUpdatesSection.tsx",
-      "change": "a Pi core version row with an on-demand npm check (English labels to avoid touching upstream i18n)",
-      "why": "the app and the pi SDK are versioned separately; the check only reports, it never replaces files under a running server",
-      "guard": "app/api/versions/route.test.mjs"
+      "path": "components/ChatWindow.tsx",
+      "patch": "03-chat-composer.patch",
+      "subsystem": "chat-workspace",
+      "hunks": 16,
+      "change": "integrates DartBin chat workspace hook, ConversationFind, and DartBin brand hero alongside upstream GetStarted",
+      "why": "integrates DartBin chat workspace hook, ConversationFind, and DartBin brand hero alongside upstream GetStarted",
+      "guard": "scripts/dartbin-layer.test.mjs"
     },
     {
-      "path": "next.config.ts",
-      "change": "devIndicators: false",
-      "why": "the Next dev badge sat in the bottom-left corner where Settings now lives; errors still surface in the terminal",
-      "guard": "none — dev-only display"
+      "path": "components/EnabledModelsSection.tsx",
+      "patch": "06-models-plugins.patch",
+      "subsystem": "models-ui",
+      "hunks": 3,
+      "change": "wires catalog refresh controls and DartBin toolbar styling",
+      "why": "wires catalog refresh controls and DartBin toolbar styling",
+      "guard": "scripts/dartbin-layer.test.mjs"
     },
     {
-      "path": "AGENTS.md",
-      "change": "one section: \"DartBin layer (this fork on top of abcwyc/pi-agent-desktop)\"",
-      "why": "the rules above it describe the pi-web <-> abcwyc boundary; ours has to be visible to anyone reading the file",
-      "guard": "none — prose only, and next dev appends its own block to this file"
+      "path": "components/MarkdownBody.tsx",
+      "patch": "04-artifacts-preview.patch",
+      "subsystem": "artifacts-preview",
+      "hunks": 4,
+      "change": "dispatches artifact, chart, and inline HTML previews and adds Mermaid fit prop",
+      "why": "dispatches artifact, chart, and inline HTML previews and adds Mermaid fit prop",
+      "guard": "scripts/dartbin-layer.test.mjs"
     },
     {
-      "path": "instrumentation-node.ts",
-      "change": "one import and one refreshModelsOnceAtStartup() call, after the proxy and dispatcher are configured",
-      "why": "the model list has to pick up new providers and models when the server starts, without anyone pressing \"Refresh catalog\"; the logic itself is lib/dartbin/startup-model-refresh.ts",
-      "guard": "scripts/dartbin-theme.test.mjs"
+      "path": "components/MermaidBlock.tsx",
+      "patch": "04-artifacts-preview.patch",
+      "subsystem": "artifacts-preview",
+      "hunks": 4,
+      "change": "dispatches artifact, chart, and inline HTML previews and adds Mermaid fit prop",
+      "why": "dispatches artifact, chart, and inline HTML previews and adds Mermaid fit prop",
+      "guard": "scripts/dartbin-layer.test.mjs"
     },
     {
       "path": "components/MessageView.tsx",
+      "patch": "01-branding-build.patch",
+      "subsystem": "theme-branding",
+      "hunks": 4,
       "change": "className=\"db-tool-call\" and data-status attribute replacing ToolCallBlock inline card border/background",
       "why": "allows app/dartbin-theme.css to style tool call cards with theme surface and semantic accent tokens instead of hardcoded rgba greens",
       "guard": "scripts/dartbin-theme.test.mjs"
     },
     {
-      "path": "src-tauri/src/native_prefs.rs",
-      "change": "LIGHT_WINDOW_BG (248, 249, 251) and DARK_WINDOW_BG (16, 16, 18)",
-      "why": "matches the DartBin --bg chrome palette so desktop cold starts do not flash an off-tone frame",
+      "path": "components/ModelsConfig.tsx",
+      "patch": "06-models-plugins.patch",
+      "subsystem": "models-ui",
+      "hunks": 11,
+      "change": "wires catalog refresh controls and DartBin toolbar styling",
+      "why": "wires catalog refresh controls and DartBin toolbar styling",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "components/ModelSelector.tsx",
+      "patch": "06-models-plugins.patch",
+      "subsystem": "models-ui",
+      "hunks": 5,
+      "change": "toolbar variant uses a Material Symbols chevron and a four-point sparkle icon",
+      "why": "the model chip in the input footer should read like the reference's model selector",
+      "guard": "components/ChatInput*.test.mjs"
+    },
+    {
+      "path": "components/NewSessionContextBar.tsx",
+      "patch": "02-shell-workspace.patch",
+      "subsystem": "shell-workspace",
+      "hunks": 4,
+      "change": "supports artifact tabs, desktop/workspace context bar, and DartBin branding",
+      "why": "supports artifact tabs, desktop/workspace context bar, and DartBin branding",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "components/PluginsConfig.tsx",
+      "patch": "06-models-plugins.patch",
+      "subsystem": "magpie-plugins",
+      "hunks": 21,
+      "change": "renders Magpie featured plugin card alongside global/project packages",
+      "why": "renders Magpie featured plugin card alongside global/project packages",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "components/PwaRegistration.tsx",
+      "patch": "01-branding-build.patch",
+      "subsystem": "shell-workspace",
+      "hunks": 1,
+      "change": "supports artifact tabs, desktop/workspace context bar, and DartBin branding",
+      "why": "supports artifact tabs, desktop/workspace context bar, and DartBin branding",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "components/SessionSidebar.tsx",
+      "patch": "02-shell-workspace.patch",
+      "subsystem": "shell-workspace",
+      "hunks": 16,
+      "change": "new onOpenSettings prop and one footer row rendering the Settings entry",
+      "why": "the sidebar owns its own chrome; the footer row has to live in it",
       "guard": "scripts/dartbin-theme.test.mjs"
+    },
+    {
+      "path": "components/SettingsPanel.test.mjs",
+      "patch": "02-shell-workspace.patch",
+      "subsystem": "settings-ui",
+      "hunks": 1,
+      "change": "tests DartBin settings panel behavior",
+      "why": "tests DartBin settings panel behavior",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "components/SettingsPanel.tsx",
+      "patch": "02-shell-workspace.patch",
+      "subsystem": "settings-ui",
+      "hunks": 10,
+      "change": "mounts DartBin setting sections and propagates General busy state",
+      "why": "mounts DartBin setting sections and propagates General busy state",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "components/TabBar.tsx",
+      "patch": "02-shell-workspace.patch",
+      "subsystem": "shell-workspace",
+      "hunks": 1,
+      "change": "supports artifact tabs, desktop/workspace context bar, and DartBin branding",
+      "why": "supports artifact tabs, desktop/workspace context bar, and DartBin branding",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "hooks/useAgentSession.ts",
+      "patch": "03-chat-composer.patch",
+      "subsystem": "chat-workspace",
+      "hunks": 11,
+      "change": "supports chat-only shell blocking and chat access rebuild",
+      "why": "supports chat-only shell blocking and chat access rebuild",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "instrumentation-node.ts",
+      "patch": "06-models-plugins.patch",
+      "subsystem": "model-refresh",
+      "hunks": 2,
+      "change": "one import and one refreshModelsOnceAtStartup() call, after the proxy and dispatcher are configured",
+      "why": "the model list has to pick up new providers and models when the server starts, without anyone pressing \"Refresh catalog\"; the logic itself is lib/dartbin/startup-model-refresh.ts",
+      "guard": "scripts/dartbin-theme.test.mjs"
+    },
+    {
+      "path": "instrumentation.ts",
+      "patch": "06-models-plugins.patch",
+      "subsystem": "model-refresh",
+      "hunks": 1,
+      "change": "runs startup model refresh and background scheduled-task/relay hooks",
+      "why": "runs startup model refresh and background scheduled-task/relay hooks",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "lib/agent-session-wrapper.ts",
+      "patch": "03-chat-composer.patch",
+      "subsystem": "chat-tasks-runtime",
+      "hunks": 3,
+      "change": "wires chat-session confinement, live task snapshots, synchronous lock ordering, and session workspace metadata",
+      "why": "wires chat-session confinement, live task snapshots, synchronous lock ordering, and session workspace metadata",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "lib/api-types.ts",
+      "patch": "02-shell-workspace.patch",
+      "subsystem": "shell-workspace",
+      "hunks": 1,
+      "change": "adds workspaceKind, scheduled relation, and AgentTaskSnapshot types plus branding",
+      "why": "adds workspaceKind, scheduled relation, and AgentTaskSnapshot types plus branding",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "lib/favicon-badge.ts",
+      "patch": "01-branding-build.patch",
+      "subsystem": "shell-workspace",
+      "hunks": 1,
+      "change": "adds workspaceKind, scheduled relation, and AgentTaskSnapshot types plus branding",
+      "why": "adds workspaceKind, scheduled relation, and AgentTaskSnapshot types plus branding",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "lib/i18n/registry.ts",
+      "patch": "01-branding-build.patch",
+      "subsystem": "i18n-branding",
+      "hunks": 1,
+      "change": "applies runtime Pi Web -> DartBin Pi branding across all built-in locales and widens MessageKey with fork keys",
+      "why": "applies runtime Pi Web -> DartBin Pi branding across all built-in locales and widens MessageKey with fork keys",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "lib/i18n/types.ts",
+      "patch": "01-branding-build.patch",
+      "subsystem": "i18n-branding",
+      "hunks": 2,
+      "change": "applies runtime Pi Web -> DartBin Pi branding across all built-in locales and widens MessageKey with fork keys",
+      "why": "applies runtime Pi Web -> DartBin Pi branding across all built-in locales and widens MessageKey with fork keys",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "lib/new-session-context.ts",
+      "patch": "02-shell-workspace.patch",
+      "subsystem": "chat-tasks-runtime",
+      "hunks": 2,
+      "change": "wires chat-session confinement, live task snapshots, synchronous lock ordering, and session workspace metadata",
+      "why": "wires chat-session confinement, live task snapshots, synchronous lock ordering, and session workspace metadata",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "lib/request-security.ts",
+      "patch": "05-relay-remote.patch",
+      "subsystem": "relay-remote",
+      "hunks": 4,
+      "change": "enforces remote-access origin/auth checks, relay mark gate, and paired-device push filtering",
+      "why": "enforces remote-access origin/auth checks, relay mark gate, and paired-device push filtering",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "lib/rpc-manager.ts",
+      "patch": "03-chat-composer.patch",
+      "subsystem": "chat-tasks-runtime",
+      "hunks": 9,
+      "change": "wires chat-session confinement, live task snapshots, synchronous lock ordering, and session workspace metadata",
+      "why": "wires chat-session confinement, live task snapshots, synchronous lock ordering, and session workspace metadata",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "lib/session-reader.ts",
+      "patch": "03-chat-composer.patch",
+      "subsystem": "chat-tasks-runtime",
+      "hunks": 2,
+      "change": "wires chat-session confinement, live task snapshots, synchronous lock ordering, and session workspace metadata",
+      "why": "wires chat-session confinement, live task snapshots, synchronous lock ordering, and session workspace metadata",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "lib/settings-navigation.test.mjs",
+      "patch": "02-shell-workspace.patch",
+      "subsystem": "settings-ui",
+      "hunks": 2,
+      "change": "allows Plugins settings without an open project cwd",
+      "why": "allows Plugins settings without an open project cwd",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "lib/settings-navigation.ts",
+      "patch": "02-shell-workspace.patch",
+      "subsystem": "settings-ui",
+      "hunks": 2,
+      "change": "allows Plugins settings without an open project cwd",
+      "why": "allows Plugins settings without an open project cwd",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "lib/terminal-manager.ts",
+      "patch": "03-chat-composer.patch",
+      "subsystem": "desktop-native",
+      "hunks": 3,
+      "change": "supports configurable shell selection on desktop",
+      "why": "supports configurable shell selection on desktop",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "lib/types.ts",
+      "patch": "02-shell-workspace.patch",
+      "subsystem": "shell-workspace",
+      "hunks": 3,
+      "change": "adds workspaceKind, scheduled relation, and AgentTaskSnapshot types plus branding",
+      "why": "adds workspaceKind, scheduled relation, and AgentTaskSnapshot types plus branding",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "lib/web-push.test.mjs",
+      "patch": "05-relay-remote.patch",
+      "subsystem": "relay-remote",
+      "hunks": 1,
+      "change": "enforces remote-access origin/auth checks, relay mark gate, and paired-device push filtering",
+      "why": "enforces remote-access origin/auth checks, relay mark gate, and paired-device push filtering",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "lib/web-push.ts",
+      "patch": "05-relay-remote.patch",
+      "subsystem": "relay-remote",
+      "hunks": 5,
+      "change": "enforces remote-access origin/auth checks, relay mark gate, and paired-device push filtering",
+      "why": "enforces remote-access origin/auth checks, relay mark gate, and paired-device push filtering",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "next.config.ts",
+      "patch": "01-branding-build.patch",
+      "subsystem": "build-config",
+      "hunks": 2,
+      "change": "devIndicators: false",
+      "why": "the Next dev badge sat in the bottom-left corner where Settings now lives; errors still surface in the terminal",
+      "guard": "none — dev-only display"
+    },
+    {
+      "path": "proxy.ts",
+      "patch": "05-relay-remote.patch",
+      "subsystem": "relay-remote",
+      "hunks": 2,
+      "change": "enforces remote-access origin/auth checks, relay mark gate, and paired-device push filtering",
+      "why": "enforces remote-access origin/auth checks, relay mark gate, and paired-device push filtering",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "public/offline.html",
+      "patch": "01-branding-build.patch",
+      "subsystem": "branding-pwa",
+      "hunks": 2,
+      "change": "uses DartBin icons, product name, and offline/service-worker precache paths",
+      "why": "uses DartBin icons, product name, and offline/service-worker precache paths",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "public/sw.js",
+      "patch": "01-branding-build.patch",
+      "subsystem": "branding-pwa",
+      "hunks": 1,
+      "change": "uses DartBin icons, product name, and offline/service-worker precache paths",
+      "why": "uses DartBin icons, product name, and offline/service-worker precache paths",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "public/sw.test.mjs",
+      "patch": "01-branding-build.patch",
+      "subsystem": "branding-pwa",
+      "hunks": 1,
+      "change": "uses DartBin icons, product name, and offline/service-worker precache paths",
+      "why": "uses DartBin icons, product name, and offline/service-worker precache paths",
+      "guard": "scripts/dartbin-layer.test.mjs"
+    },
+    {
+      "path": "tsconfig.json",
+      "patch": "01-branding-build.patch",
+      "subsystem": "build-config",
+      "hunks": 2,
+      "change": "disables Next dev indicator, supports .next-desktop distDir, and enables allowImportingTsExtensions",
+      "why": "disables Next dev indicator, supports .next-desktop distDir, and enables allowImportingTsExtensions",
+      "guard": "scripts/dartbin-layer.test.mjs"
     }
   ],
   "syncProcedure": [
-    "git fetch upstream && git merge upstream/main",
-    "npm ci (only when package-lock.json changed)",
-    "npm test  — includes abcwyc's upstream-css-baseline and fork-extractions sentinels plus scripts/dartbin-theme.test.mjs",
-    "npm run lint",
-    "visually re-check the surfaces listed in app/dartbin-theme.css section headers; a token rename upstream is the only change that can silently break the layer"
-  ],
-  "decisionLog": [
-    "2026-12-05 — Visual layer is app/dartbin-theme.css, imported after app/native-theme.css in app/layout.tsx. Overrides tokens first, selectors second, so an upstream restyle that keeps the token names needs no action from us.",
-    "2026-12-05 — abcwyc's sync machinery is left untouched and mirrored, not edited: our boundary lives in this file, guarded by scripts/dartbin-theme.test.mjs, which npm test already globs via scripts/**/*.test.mjs.",
-    "2026-12-06 — Startup model refresh: upstream refreshes provider catalogs only behind the Models panel button, which left newly imported providers and models invisible until someone pressed it. We run one bounded pass per server start from lib/dartbin/startup-model-refresh.ts, called from instrumentation-node.ts after the proxy is applied. This deliberately overrides the \"catalogs refresh only on request\" rule for this fork; the pass is the same shareModelCatalogRefresh() the button uses, so there is no second code path.",
-    "2026-12-06 — Expanded app/dartbin-theme.css across transcript (user bubbles, process/tool pills, code blocks, turn-files/artifact cards), topbar (seamless welcome aura), composer (circular send fix, steer/bash focus guard, pill controls), Settings, and Tasks/Scheduled/Artifacts surfaces without editing any upstream JSX or stylesheets.",
-    "2026-12-06 — Moved ToolCallBlock outer card styling to .db-tool-call + data-status; aligned Tauri splash LIGHT_WINDOW_BG/DARK_WINDOW_BG with DartBin --bg."
+    "Fetch the target agegr/pi-web tag and update vendor/pi-web.pin",
+    "Rebase the public overlay worktree onto the new tag and resolve conflicts",
+    "Run node scripts/dartbin-layer.mjs export <worktree> && node scripts/dartbin-layer.mjs lock",
+    "Run node scripts/dartbin-layer.mjs check && node scripts/dartbin-layer.mjs check --local",
+    "Run node --test scripts/dartbin-layer.test.mjs scripts/publish-github-public.test.mjs",
+    "Assemble into an external temp dir, run npm ci, tsc --noEmit, targeted tests, and next build --webpack"
   ]
 }

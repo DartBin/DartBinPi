@@ -1,0 +1,217 @@
+diff --git a/app/api/push/subscribe/route.ts b/app/api/push/subscribe/route.ts
+index af7e51a3..b65fe496 100644
+--- a/app/api/push/subscribe/route.ts
++++ b/app/api/push/subscribe/route.ts
+@@ -1,5 +1,6 @@
+ import { addSubscription, type PushSubscriptionRecord } from "@/lib/web-push";
+ import { getLocalePlugin } from "@/lib/i18n/registry";
++import { readRelayMark } from "@/lib/relay/mark";
+ 
+ export const dynamic = "force-dynamic";
+ 
+@@ -32,10 +33,15 @@ export async function POST(req: Request): Promise<Response> {
+   }
+ 
+   const locale = typeof body.locale === "string" ? getLocalePlugin(body.locale)?.id ?? "en" : "en";
++  // A phone paired through the encrypted relay is tied to its device, so
++  // revoking it stops its notifications.
++  const relay = readRelayMark(req);
++  const relayDevice = relay && relay !== "forged" ? relay.deviceId : undefined;
+   await addSubscription({
+     endpoint: body.subscription.endpoint,
+     keys: body.subscription.keys,
+     locale,
++    ...(relayDevice ? { relayDevice } : {}),
+   });
+   return Response.json({ ok: true });
+ }
+diff --git a/lib/request-security.ts b/lib/request-security.ts
+index 2edbf4ee..7bdf943c 100644
+--- a/lib/request-security.ts
++++ b/lib/request-security.ts
+@@ -1,5 +1,11 @@
+ import { isIP } from "node:net";
+-import { HTML_PREVIEW_PATH_PREFIX } from "./html-preview-sandbox";
++import { HTML_PREVIEW_PATH_PREFIX } from "./html-preview-sandbox.ts";
++import {
++  isRemoteAccessOrigin,
++  isRemoteAccessRequestAuthorized,
++  readRemoteAccessConfig,
++  type RemoteAccessConfig,
++} from "./remote-access.ts";
+ 
+ function normalizeHostname(value: string): string {
+   const unbracketed = value.startsWith("[") && value.endsWith("]")
+@@ -112,10 +118,14 @@ function isUserInitiatedDocumentNavigation(request: Request): boolean {
+ export function isApiRequestHostAllowed(
+   request: Request,
+   configuredHostnames = configuredHostnamesFromEnvironment(),
++  remoteAccess: RemoteAccessConfig | null = readRemoteAccessConfig(),
+ ): boolean {
+   const host = request.headers.get("host");
+   const hostname = host ? hostnameFromAuthority(host) : null;
+   if (!hostname) return false;
++  if (remoteAccess !== null && hostname === remoteAccess.hostname) {
++    return isRemoteAccessRequestAuthorized(request, remoteAccess);
++  }
+   if (isLoopbackHostname(hostname) || isIP(hostname)) return true;
+ 
+   return configuredHostnames.some(
+@@ -151,7 +161,10 @@ function isProxyRewrittenSameOrigin(request: Request, origin: string): boolean {
+ }
+ 
+ /** Reject browser cross-site API requests while preserving non-browser clients. */
+-export function isApiRequestOriginAllowed(request: Request): boolean {
++export function isApiRequestOriginAllowed(
++  request: Request,
++  remoteAccess: RemoteAccessConfig | null = readRemoteAccessConfig(),
++): boolean {
+   const origin = request.headers.get("origin");
+   const fetchSite = request.headers.get("sec-fetch-site");
+   if (fetchSite === "cross-site") return false;
+@@ -159,6 +172,7 @@ export function isApiRequestOriginAllowed(request: Request): boolean {
+ 
+   const requestOrigin = getRequestOrigin(request);
+   if (requestOrigin !== null && canonicalOrigin(origin) === requestOrigin) return true;
++  if (isRemoteAccessOrigin(origin, request, remoteAccess)) return true;
+ 
+   return isProxyRewrittenSameOrigin(request, origin);
+ }
+diff --git a/lib/web-push.test.mjs b/lib/web-push.test.mjs
+index 9e68c97a..8aa1f589 100644
+--- a/lib/web-push.test.mjs
++++ b/lib/web-push.test.mjs
+@@ -181,3 +181,10 @@ test("a waiting push cuts a long message", async () => {
+   await notifier.notifySessionWaiting("s1", "Fix CI", "req-9", "x".repeat(500));
+   assert.equal(JSON.parse(sent[0].payload).body.length, 160);
+ });
++
++test("isDesktopWebPushDisabled blocks browser push in the desktop runtime", async () => {
++  const { isDesktopWebPushDisabled } = await loadSubject();
++  assert.equal(isDesktopWebPushDisabled({}), false);
++  assert.equal(isDesktopWebPushDisabled({ PI_DESKTOP_API_TOKEN: "tok" }), true);
++  assert.equal(isDesktopWebPushDisabled({ PI_DESKTOP_INSTANCE_ID: "inst" }), true);
++});
+diff --git a/lib/web-push.ts b/lib/web-push.ts
+index f95a6204..8ae09767 100644
+--- a/lib/web-push.ts
++++ b/lib/web-push.ts
+@@ -4,12 +4,15 @@ import webpush from "web-push";
+ import { writePrivateFileAtomicSync } from "./atomic-file";
+ import { enLocale } from "./i18n/messages/en";
+ import { getLocalePlugin } from "./i18n/registry";
++import { isRelayDevicePaired } from "./relay/runtime";
+ import { getAgentDir } from "./session-reader";
+ 
+ export interface PushSubscriptionRecord {
+   endpoint: string;
+   keys: { p256dh: string; auth: string };
+   locale: string;
++  /** The relay device that subscribed; a revoked phone stops getting pushes. */
++  relayDevice?: string;
+ }
+ 
+ interface PushStateFile {
+@@ -26,6 +29,8 @@ interface WebPushEnvironment {
+   loadState: () => PushStateFile | null;
+   saveState: (state: PushStateFile) => void;
+   generateVapidKeys: () => PushStateFile["vapidKeys"];
++  /** Whether a relay device is still paired; a revoked phone stops getting pushes. */
++  isRelayDevicePaired?: (deviceId: string) => boolean;
+ }
+ 
+ export interface WebPushNotifier {
+@@ -102,6 +107,7 @@ function getDefaultEnvironment(): WebPushEnvironment {
+       writePrivateFileAtomicSync(path, JSON.stringify(state));
+     },
+     generateVapidKeys: () => webpush.generateVAPIDKeys(),
++    isRelayDevicePaired: (deviceId) => isRelayDevicePaired(deviceId),
+   };
+ }
+ 
+@@ -169,7 +175,13 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
+   async function sendAll(payloadFor: (locale: string) => PushPayload): Promise<void> {
+     if (state.subscriptions.length === 0) return;
+     let pruned = false;
++    // A phone removed from the relay's device list keeps its subscription but
++    // must not get pushes any more.
++    const deliverable = (subscription: PushSubscriptionRecord) =>
++      !subscription.relayDevice
++      || (environment.isRelayDevicePaired?.(subscription.relayDevice) ?? false);
+     for (const subscription of [...state.subscriptions]) {
++      if (!deliverable(subscription)) continue;
+       try {
+         await environment.send(
+           subscription,
+@@ -207,7 +219,12 @@ export function addSubscription(subscription: PushSubscriptionRecord): Promise<v
+   return getNotifier().then((notifier) => notifier.addSubscription(subscription));
+ }
+ 
++export function isDesktopWebPushDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
++  return Boolean(env.PI_DESKTOP_API_TOKEN || env.PI_DESKTOP_INSTANCE_ID);
++}
++
+ export async function notifySessionComplete(sessionId: string, sessionName?: string): Promise<void> {
++  if (isDesktopWebPushDisabled()) return;
+   const notifier = await getNotifier();
+   await notifier.notifySessionComplete(sessionId, sessionName);
+ }
+diff --git a/proxy.ts b/proxy.ts
+index f7cc4141..785624ba 100644
+--- a/proxy.ts
++++ b/proxy.ts
+@@ -16,6 +16,13 @@ import {
+   isWebPasswordEnabled,
+   PI_WEB_SESSION_COOKIE,
+ } from "@/lib/web-auth";
++import { readRelayMark } from "@/lib/relay/mark";
++import {
++  isRemoteAccessHost,
++  isRemoteAccessRequestAuthorized,
++  isTailscaleFunnelRequest,
++  readRemoteAccessConfig,
++} from "@/lib/remote-access";
+ 
+ function tooManyAttempts(retryAfterMs: number): NextResponse {
+   return new NextResponse("Too many failed attempts", {
+@@ -55,13 +62,40 @@ function routeRequest(request: NextRequest): NextResponse {
+     ? isApiRequestAllowed(request)
+     : isApiRequestHostAllowed(request);
+ 
++  if (isTailscaleFunnelRequest(request) && !isWebPasswordEnabled(process.env.PI_WEB_PASSWORD)) {
++    return new NextResponse("Pi refuses Tailscale Funnel (public) traffic. Use tailscale serve, which keeps it inside your tailnet.", {
++      status: 403,
++      headers: { "Cache-Control": "no-store" },
++    });
++  }
++
+   if (!isTrustedRequest) {
++    const remoteAccess = readRemoteAccessConfig();
++    if (remoteAccess && isRemoteAccessHost(request, remoteAccess)
++      && !isRemoteAccessRequestAuthorized(request, remoteAccess)) {
++      return new NextResponse("Remote access needs a signed-in Tailscale device that is allowed in Pi's settings.", {
++        status: 403,
++        headers: { "Cache-Control": "no-store" },
++      });
++    }
+     if (!isApiRequest) {
+       return new NextResponse("Untrusted request", { status: 403 });
+     }
+     return NextResponse.json({ error: "Untrusted API request" }, { status: 403 });
+   }
+ 
++  // A paired phone's request, replayed from 127.0.0.1 by the relay connector after
++  // its Noise session authenticated the device key. Host and Origin are the
++  // connector's own, and device keys take the place of the web password. A mark
++  // this process did not issue is refused outright.
++  const relayMark = readRelayMark(request);
++  if (relayMark === "forged") {
++    return isApiRequest
++      ? NextResponse.json({ error: "Untrusted relay request" }, { status: 403 })
++      : new NextResponse("Untrusted relay request", { status: 403 });
++  }
++  if (relayMark) return NextResponse.next();
++
+   const password = process.env.PI_WEB_PASSWORD;
+   if (!isWebPasswordEnabled(password)) {
+     if (request.nextUrl.pathname === "/login") {

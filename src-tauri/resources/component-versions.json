@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "appVersion": "0.1.4",
+  "appVersion": "0.1.5",
   "components": [
     {
       "id": "pi-agent-desktop",
       "repository": "DartBin/DartBinPi",
-      "version": "0.1.4"
+      "version": "0.1.5"
     },
     {
       "id": "pi",
@@ -15,7 +15,8 @@
     {
       "id": "pi-web",
       "repository": "agegr/pi-web",
-      "version": "0.22.2"
+      "version": "0.23.0"
     }
-  ]
+  ],
+  "overlayHash": "61d43639237f5405"
 }

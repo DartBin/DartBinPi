@@ -11,6 +11,7 @@
 // upstream move our version number (abcwyc's 0.9.x release train did exactly
 // that). After bumping, refresh src-tauri/resources/component-versions.json with
 // `npm run release:manifest`.
+import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { compareVersions, normalizeVersion, rootDir } from "./release-components.mjs";
@@ -45,7 +46,14 @@ if (compareVersions(next, current) <= 0) {
 }
 
 desktopPackage.version = next;
-await writeFile(packagePath, `${JSON.stringify(desktopPackage, null, 2)}\n`);
+const packageJson = `${JSON.stringify(desktopPackage, null, 2)}\n`;
+await writeFile(packagePath, packageJson);
+
+// Keep the public overlay copy in sync so direct `dartbin-layer apply` shows the current version.
+const overlayPackagePath = join(rootDir, "layer", "files", "src-tauri", "pi-agent-desktop-package.json");
+if (existsSync(overlayPackagePath)) {
+  await writeFile(overlayPackagePath, packageJson);
+}
 
 const cargo = await readFile(cargoPath, "utf8");
 await writeFile(cargoPath, cargo.replace(/^(version\s*=\s*")[^"]+("\s*)$/m, `$1${next}$2`));
